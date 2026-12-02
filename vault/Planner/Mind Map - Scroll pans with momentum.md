@@ -12,14 +12,14 @@ related:
   - "[[Mind map and Cosmos - Trackpad scroll zooms]]"
   - "[[Add inertia for pinch-zoom gesture on Mind Map view]]"
   - "[[Mind Map - 60 fps on Perf 3k]]"
-status: To-Do
+status: In-Review
 batch: 18
 priority:
 progress:
 date_created: 2026-12-02T21:24:46.000Z
-date_modified: 2026-12-02T21:24:46.000Z
-date_start_scheduled:
-date_start_actual:
+date_modified: 2026-12-02T21:45:00.000Z
+date_start_scheduled: 2026-12-02T21:25:37.000Z
+date_start_actual: 2026-12-02T21:25:37.000Z
 date_end_scheduled:
 date_end_actual:
 all_day: false
@@ -93,3 +93,47 @@ In any mind map (Perf 3k for the perf check):
 4. Phone/tablet: pan, fling and pinch behave as before.
 5. Switch the note to Organic or Planets: scroll still zooms there.
 6. Perf 3k: the perf readout during a coast is no worse than during a drag pan.
+
+## Batch implementation notes (awaiting manual test)
+Code commit: `86bb6a4` on `batch/18-one-map-layouts`.
+
+### Approach
+- **Wheel → move** is one pure function, `wheelMove` (`src/mindmap-viewport.ts`). Ctrl or Cmd held (a pinch arrives as Ctrl + wheel) zooms at `PINCH_ZOOM_GAIN`. Anything else pans by `deltaX` and `deltaY` together, so diagonals have no axis lock. Shift with `deltaX === 0` swaps the axes. `wheelLogZoom`, `WHEEL_ZOOM_GAIN` and `MAX_WHEEL_DELTA_PX` had no other users, so they and their tests are gone. Cosmos has its own `wheelLogZoom` in `src/cosmos/depth.ts`, which is untouched.
+- **Notch or stream** is decided by Cosmos's `WheelClassifier`, reused as it is.
+  - A **`"wheel"`** event (a mouse notch, or Ctrl + notch) is added to a pending glide (`wheelGlide`: screen px of pan and ln of zoom). The existing inertia rAF loop eases that glide in with `wheelGlideStep`, which is Cosmos's `easeLook` with a 100 ms time constant. The glide always adds up to exactly the notch.
+  - A **`"touchpad"`** event moves the map at once (pan, or `zoomAbout` the cursor) and goes into a `WheelStream`. A 70 ms timer (`WHEEL_STREAM_GAP_MS`) restarts on each event. When it fires, `WheelStream.end()` returns the velocity as of the **last event**. A pan launches through `launchVelocity`, so it needs at least `PAN_MIN_FLING_VELOCITY`. A zoom sets `zoomVelocity`, anchored at the cursor. Both coast on the existing `stepInertia` loop.
+- **Mouse drag fling.** The mouse branch of `handlePointerMove` now records pan samples, and `handlePointerUp` calls `startPanInertia` for every pointer type. Touch takes the same path as before.
+- **Stopping.** `stopInertia`, called on pointerdown and on every programmatic move (fit, centre, zoom step, restore, close), now also clears the glide, the stream and its timer. A wheel event only zeroes the coast velocities, so it stops a coast but adds to a glide.
+- **Click that stops a coast.** `handleClick` (mouse) now honours `stoppedInertiaOnDown`, the same rule as touch. A click while only a glide is running does not count as stopping a coast, so it still selects.
+- Every motion goes through `updateViewBox` (the T87 layer-transform path). Coast and glide frames are timed as `gesture` inside `stepInertia`, as touch inertia frames already were. `handleWheel` stays wrapped in `timedGesture`.
+
+### Decisions worth remembering
+- **The pan bounds and rubber band stay touch-only. Sharing them is not free.** Desktop pan is unbounded, so a mouse or touchpad coast that starts outside the bounds would spring back. That would be a new behaviour, and it would fight the drag that put the map there. A `coastBounded` flag picks the bounds per coast: true for touch flings and pinches, false for mouse and wheel.
+- **A glide is not a coast.** A new notch adds to it (as in Cosmos), and a click during its sub-pixel tail is still a click. Counting it as a coast would swallow the click on a node made right after scrolling to it (a 100 px glide takes about 0.5 s to fall under 0.5 px).
+- **One glide time constant (100 ms) for pan and zoom.** Cosmos uses 200 ms for zoom, which felt too floaty for a pan. `WHEEL_GLIDE_MS` is the knob if either feels off.
+- **Gap of 70 ms**, in the middle of the 50–80 ms the intake suggested. If the gap fires during a pause in the middle of a swipe, the next event stops the coast, so the cost of a wrong guess is a single frame.
+- **Ctrl + two-finger swipe zooms at the pinch gain** (unchanged since T123 treated every Ctrl + wheel as a pinch). Touchpad swipe deltas are larger than pinch deltas, so it zooms faster than a pinch.
+- **A swipe's first event or two may glide rather than follow directly.** The classifier reports `"wheel"` until a gesture shows two axes or a step finer than 2 px. A purely vertical touchpad swipe whose deltas share a wheel-sized step would glide all the way and never coast. It still pans correctly, only smoothed.
+- **The diagnostic stays in, behind the perf readout.** Its `wheel:` line shows the classifier's verdict, the pan or zoom kind, the event count and time span of the last stream, the sizes of its last 8 events, and whether our coast started (with its speed). It records nothing while the readout is hidden.
+
+### Surface map
+| File | Change |
+|---|---|
+| `src/mindmap-viewport.ts` | `wheelLogZoom`, `WHEEL_ZOOM_GAIN` and `MAX_WHEEL_DELTA_PX` replaced by `wheelMove` / `WheelDelta` / `WheelMove` |
+| `src/mindmap-viewport.test.ts` | `wheelLogZoom` tests replaced by `wheelMove` tests: diagonal, Shift swap and no swap, Ctrl/Cmd zoom, line and page units |
+| `src/mindmap-inertia.ts` | `WHEEL_STREAM_GAP_MS`, `WHEEL_GLIDE_MS`, glide epsilons, `wheelGlideStep`, `WheelStream` class |
+| `src/mindmap-inertia.test.ts` | Glide adds up exactly, ~95% done in 3τ, frame-rate independent. Stream: last-event velocity, diagonal, a tapered OS-momentum tail doesn't fling, resets on a gap or a kind change |
+| `src/views/MindMapView.ts` | `handleWheel` rewritten, plus `endWheelStream`, `zoomAbout` (shared by the zoom coast), `stepWheelGlide`, `coastBounded`, mouse fling, wheel cleanup in `stopInertia`, click-stops-coast for mouse |
+| `src/views/MindMapPerf.ts` | `wheelEvent` / `wheelEnded` hooks and the `wheel:` line |
+| `docs/mind-mapping/navigation.md` | Viewport table: scroll pans, Shift sideways, Ctrl/Cmd zooms; momentum paragraph |
+
+### Fixture
+No new fixture. Use any mind map, such as `vault/tests/mindmap/large-map.md`, and `vault/tests/perf/Perf 3k.md` for the perf check.
+
+### Not verified (no touchpad, mouse or GPU in the sandbox)
+- Every feel and number above: glide length, gap, coast speed and how it compares with OS momentum.
+- **Whether Sawyer's Linux touchpad or Chromium sends momentum wheel events after lift-off.** Read the `wheel:` line to find out (test step 1).
+- Whether the classifier calls Sawyer's touchpad `touchpad` early in a vertical-only swipe.
+- Perf during a coast on Perf 3k.
+- Lint, the full vitest suite (3776 tests) and the build all pass.
+
