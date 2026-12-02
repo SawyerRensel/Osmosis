@@ -7,10 +7,9 @@ import {
 	layerTransform,
 	layerTransformCss,
 	moveKind,
-	wheelLogZoom,
-	MAX_WHEEL_DELTA_PX,
-	WHEEL_ZOOM_GAIN,
+	wheelMove,
 	PINCH_ZOOM_GAIN,
+	type WheelDelta,
 	type ViewBox,
 	type ViewportBox,
 } from "./mindmap-viewport";
@@ -264,36 +263,42 @@ describe("layerTransformCss", () => {
 	});
 });
 
-describe("wheelLogZoom", () => {
-	const px = (deltaY: number) => ({ deltaY, deltaMode: 0 });
-
-	it("zooms in on scroll up and out on scroll down, equally", () => {
-		expect(wheelLogZoom(px(-100), false)).toBeGreaterThan(0);
-		expect(wheelLogZoom(px(100), false)).toBeLessThan(0);
-		expect(wheelLogZoom(px(-100), false)).toBeCloseTo(-wheelLogZoom(px(100), false), 12);
+describe("wheelMove", () => {
+	const wheel = (over: Partial<WheelDelta>): WheelDelta => ({
+		deltaX: 0,
+		deltaY: 0,
+		deltaMode: 0,
+		ctrlKey: false,
+		metaKey: false,
+		shiftKey: false,
+		...over,
 	});
 
-	it("is proportional to a small touchpad delta, so a slow scroll zooms smoothly", () => {
-		expect(wheelLogZoom(px(-4), false)).toBeCloseTo(4 * WHEEL_ZOOM_GAIN, 12);
-		expect(wheelLogZoom(px(-8), false)).toBeCloseTo(2 * wheelLogZoom(px(-4), false), 12);
+	it("pans by a plain scroll's deltas, both axes at once", () => {
+		expect(wheelMove(wheel({ deltaY: 100 }))).toEqual({ kind: "pan", x: 0, y: 100 });
+		expect(wheelMove(wheel({ deltaX: -12.5, deltaY: 7.25 }))).toEqual({ kind: "pan", x: -12.5, y: 7.25 });
 	});
 
-	it("caps one plain event so a hard flick cannot jump", () => {
-		expect(wheelLogZoom(px(-5000), false)).toBeCloseTo(MAX_WHEEL_DELTA_PX * WHEEL_ZOOM_GAIN, 12);
-		expect(wheelLogZoom(px(5000), false)).toBeCloseTo(-MAX_WHEEL_DELTA_PX * WHEEL_ZOOM_GAIN, 12);
+	it("turns Shift + a vertical wheel sideways", () => {
+		expect(wheelMove(wheel({ deltaY: 100, shiftKey: true }))).toEqual({ kind: "pan", x: 100, y: 0 });
 	});
 
-	it("gives a pinch its own finer gain, uncapped", () => {
-		expect(wheelLogZoom(px(-10), true)).toBeCloseTo(10 * PINCH_ZOOM_GAIN, 12);
-		expect(wheelLogZoom(px(-1000), true)).toBeCloseTo(1000 * PINCH_ZOOM_GAIN, 12);
+	it("leaves Shift alone when Chromium already moved the scroll to deltaX", () => {
+		expect(wheelMove(wheel({ deltaX: 100, shiftKey: true }))).toEqual({ kind: "pan", x: 100, y: 0 });
+		expect(wheelMove(wheel({ deltaX: 4, deltaY: 3, shiftKey: true }))).toEqual({ kind: "pan", x: 4, y: 3 });
+	});
+
+	it("zooms on Ctrl or Cmd + wheel (and a pinch), in on scroll up, at the pinch gain", () => {
+		const up = wheelMove(wheel({ deltaY: -10, ctrlKey: true }));
+		expect(up.kind).toBe("zoom");
+		if (up.kind === "zoom") expect(up.logZoom).toBeCloseTo(10 * PINCH_ZOOM_GAIN, 12);
+		const down = wheelMove(wheel({ deltaY: 10, metaKey: true }));
+		if (down.kind === "zoom") expect(down.logZoom).toBeCloseTo(-10 * PINCH_ZOOM_GAIN, 12);
+		else throw new Error("Cmd + wheel should zoom");
 	});
 
 	it("reads lines and pages as 16 and 100 px", () => {
-		expect(wheelLogZoom({ deltaY: -3, deltaMode: 1 }, false)).toBeCloseTo(wheelLogZoom(px(-48), false), 12);
-		expect(wheelLogZoom({ deltaY: -1, deltaMode: 2 }, false)).toBeCloseTo(wheelLogZoom(px(-100), false), 12);
-	});
-
-	it("does nothing for a horizontal-only swipe", () => {
-		expect(Math.abs(wheelLogZoom(px(0), false))).toBe(0);
+		expect(wheelMove(wheel({ deltaY: 3, deltaMode: 1 }))).toEqual({ kind: "pan", x: 0, y: 48 });
+		expect(wheelMove(wheel({ deltaX: -1, deltaMode: 2 }))).toEqual({ kind: "pan", x: -100, y: 0 });
 	});
 });

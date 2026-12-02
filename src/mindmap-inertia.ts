@@ -1,5 +1,6 @@
 /**
- * Touch inertia maths for the mind map viewport.
+ * Inertia maths for the mind map viewport: touch and mouse flings, and the
+ * wheel's glide and stream coast (T143).
  *
  * Kept out of `MindMapView.ts` so it can be unit-tested: that file imports
  * `obsidian`, which Vitest cannot resolve. Everything here is pure — the view
@@ -9,6 +10,8 @@
  * otherwise, and decay is expressed as a continuous rate so a dropped frame
  * costs the same travel as two on-time ones.
  */
+
+import { easeLook, type LookEaseStep } from "./cosmos/look-ease";
 
 /** A pointer position stamped with the time it was observed. */
 export interface Sample {
@@ -262,4 +265,80 @@ export function springTarget(value: number, range: Range): number {
 	if (value < range.lo) return range.lo;
 	if (value > range.hi) return range.hi;
 	return value;
+}
+
+/**
+ * A touchpad stream of wheel events ends when none has come for this long.
+ * Its end is only visible as a gap: long enough to bridge the spacing of a
+ * swipe's events, short enough that the coast does not start noticeably late.
+ */
+export const WHEEL_STREAM_GAP_MS = 70;
+
+/**
+ * Time constant of a mouse wheel notch's glide: a notch is not applied at once
+ * but eased in, about 95% of it within three of these. Cosmos's zoom glide
+ * (`WHEEL_EASE_SECONDS`) is the model; a pan wants a quicker one.
+ */
+export const WHEEL_GLIDE_MS = 100;
+/** Below this much of a glide left, in screen px, the pan glide is finished off. */
+export const WHEEL_GLIDE_EPSILON_PX = 0.5;
+/** Below this much of a glide left, in ln(zoom), the zoom glide is finished off. */
+export const WHEEL_GLIDE_EPSILON_ZOOM = 1e-4;
+
+/**
+ * One frame (`dt` ms) of a wheel notch's glide: the share of `pending` to apply
+ * now, and what is left. The steps add up to exactly `pending`, so a glide
+ * smooths a notch without changing how far it goes.
+ */
+export function wheelGlideStep(pending: number, dt: number, epsilon: number): LookEaseStep {
+	return easeLook(pending, dt / 1000, WHEEL_GLIDE_MS / 1000, epsilon);
+}
+
+/** What a wheel stream was doing, so its end knows what to coast. */
+export type WheelStreamKind = "pan" | "zoom";
+
+/**
+ * A touchpad's stream of wheel events, followed like a drag so the map can
+ * coast on when the fingers lift (T143). The caller adds each event's move
+ * (screen px the way the content moves for a pan, ln of the factor for a
+ * zoom) and calls `end` once the stream has paused for `WHEEL_STREAM_GAP_MS`.
+ *
+ * The velocity is taken as of the last event, not as of the gap, which would
+ * read every sample as stale. Where the OS sends its own momentum events
+ * after lift-off, the stream simply runs on through them; it ends only once
+ * they have tapered off, by then below the fling threshold, so the two coasts
+ * never compound.
+ */
+export class WheelStream {
+	private kind: WheelStreamKind | null = null;
+	private samples: Sample[] = [];
+	private at: Vec = { x: 0, y: 0 };
+
+	/** Add one event's move at time `t` (ms). A change of kind, or a pause, starts a new stream. */
+	add(kind: WheelStreamKind, x: number, y: number, t: number): void {
+		const last = this.samples[this.samples.length - 1];
+		if (kind !== this.kind || !last || t - last.t > WHEEL_STREAM_GAP_MS) {
+			this.reset();
+			this.kind = kind;
+		}
+		this.at = { x: this.at.x + x, y: this.at.y + y };
+		this.samples = pruneSamples(this.samples, t);
+		this.samples.push({ x: this.at.x, y: this.at.y, t });
+	}
+
+	/** The stream has stopped: what it was doing and its velocity (per ms) as of its last event. Forgets it. */
+	end(): { kind: WheelStreamKind; velocity: Vec } | null {
+		const kind = this.kind;
+		const samples = this.samples;
+		const last = samples[samples.length - 1];
+		this.reset();
+		if (kind === null || !last) return null;
+		return { kind, velocity: estimateVelocity(samples, last.t) };
+	}
+
+	reset(): void {
+		this.kind = null;
+		this.samples = [];
+		this.at = { x: 0, y: 0 };
+	}
 }

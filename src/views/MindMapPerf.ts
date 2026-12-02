@@ -14,11 +14,21 @@
  *
  * Click the readout to put Obsidian's `mix-blend-mode` back on callouts in
  * nodes (T142 turns it off in 2D), to read what the blend costs.
+ *
+ * The `wheel` line follows the last wheel stream (T143): how the classifier
+ * read it, how long it ran, the sizes of its last few events, and whether our
+ * own coast started when it stopped. Deltas that taper to nothing over a few
+ * hundred ms after the fingers lift are the OS's momentum; a stream that stops
+ * at full size is a touchpad that sends none, and ours coasts instead.
  */
 
 import type { ParseCache } from "../cache";
 import { Rolling, loafLine, untimedMs } from "../perf-stats";
 import { PerfGauge, PERF_REFRESH_MS, PERF_WINDOW_MS } from "./PerfGauge";
+import { WHEEL_STREAM_GAP_MS } from "../mindmap-inertia";
+
+/** How many of a wheel stream's last event sizes the readout lists. */
+const WHEEL_TAIL = 8;
 
 /** On the map container: Obsidian's callout blend restored, for the readout's A/B (see styles.css). */
 const BLEND_CLASS = "osmosis-perf-callout-blend";
@@ -62,6 +72,8 @@ export class MindMapPerf {
 	private lastOpen: { firstView: number; settled: number | null } | null = null;
 	/** When the edit in flight began, or 0. */
 	private editAt = 0;
+	/** The last wheel stream, for the `wheel` line. */
+	private wheel: { source: string; kind: string; events: number; start: number; last: number; mode: number; tail: number[]; end: string } | null = null;
 	private readonly restoreParse: () => void;
 
 	constructor(private readonly container: HTMLElement, cache: ParseCache, private readonly counts: () => MindMapCounts) {
@@ -100,6 +112,29 @@ export class MindMapPerf {
 		this.gestureMs += ms;
 		this.gestureCount++;
 		this.jsSincePost += ms;
+	}
+
+	/** A wheel event of `size` px (hypot of its deltas) at `t`, as classified and read (T143). */
+	wheelEvent(source: string, kind: string, size: number, mode: number, t: number): void {
+		if (!this.gauge.shown) return;
+		let wheel = this.wheel;
+		if (wheel === null || t - wheel.last > WHEEL_STREAM_GAP_MS) {
+			wheel = this.wheel = { source, kind, events: 0, start: t, last: t, mode, tail: [], end: "" };
+		}
+		wheel.source = source;
+		wheel.kind = kind;
+		wheel.mode = mode;
+		wheel.events++;
+		wheel.last = t;
+		wheel.tail.push(size);
+		if (wheel.tail.length > WHEEL_TAIL) wheel.tail.shift();
+	}
+
+	/** The touchpad's stream stopped at `speed` (px/ms for a pan, ln zoom/ms for a zoom); whether our coast started. */
+	wheelEnded(kind: string, speed: number, coasts: boolean): void {
+		if (!this.gauge.shown || this.wheel === null) return;
+		const digits = kind === "zoom" ? 4 : 2;
+		this.wheel.end = `${coasts ? "coast" : "no coast"} at ${speed.toFixed(digits)}/ms`;
 	}
 
 	/** The viewport moved by transforming the painted layer (T87). */
@@ -200,8 +235,17 @@ export class MindMapPerf {
 			`main: gesture ${gestureMs.toFixed(2)} ms (${this.gestureEvents.avg().toFixed(1)} events/frame, max ${this.gestures.max().toFixed(1)})  cull ${cullPerFrame.toFixed(2)} ms/frame`,
 			loafLine(this.gauge.loafSupported, this.gauge.loaf.summary(), untimedMs(frameAvg, [gestureMs, cullPerFrame])),
 			`untimed split: after rAF ${this.afterRaf.avg().toFixed(1)} ms (max ${this.afterRaf.max().toFixed(1)}) main thread  ·  left ${left.toFixed(1)} ms off it or idle`,
+			this.wheelLine(),
 			`callout blend ${this.container.hasClass(BLEND_CLASS) ? "on (Obsidian's)" : "off"}  (click the readout to switch)`,
 		].join("\n");
+	}
+
+	private wheelLine(): string {
+		const wheel = this.wheel;
+		if (wheel === null) return "wheel: —";
+		const tail = wheel.tail.map((size) => size.toFixed(size < 10 ? 1 : 0)).join(" ");
+		const span = (wheel.last - wheel.start).toFixed(0);
+		return `wheel: ${wheel.source} ${wheel.kind} (mode ${wheel.mode})  ${wheel.events} events in ${span} ms  last sizes ${tail}  ${wheel.end || "(glide)"}`;
 	}
 
 	private commitLine(ms: (value: number | null, digits?: number) => string): string {
