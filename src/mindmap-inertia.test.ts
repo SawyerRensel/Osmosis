@@ -10,8 +10,6 @@ import {
 	STALE_SAMPLE_MS,
 	WHEEL_GLIDE_EPSILON_PX,
 	WHEEL_GLIDE_MS,
-	WHEEL_STREAM_GAP_MS,
-	WheelStream,
 	wheelGlideStep,
 	applyRubberBand,
 	clampRange,
@@ -322,61 +320,5 @@ describe("wheelGlideStep", () => {
 			return left;
 		};
 		expect(at(30)).toBeCloseTo(at(120), 6);
-	});
-});
-
-describe("WheelStream", () => {
-	/** A swipe of `n` events, `every` ms apart, each scrolling `step` px down. */
-	const swipe = (stream: WheelStream, n: number, every: number, step: (i: number) => number, from = 0) => {
-		for (let i = 0; i < n; i++) stream.add("pan", 0, -step(i), from + i * every);
-	};
-
-	it("ends at the swipe's velocity as of its last event", () => {
-		const stream = new WheelStream();
-		swipe(stream, 20, 10, () => 15);
-		const end = stream.end();
-		expect(end?.kind).toBe("pan");
-		expect(end?.velocity.x).toBe(0);
-		expect(end?.velocity.y).toBeCloseTo(-1.5, 9);
-		expect(launchVelocity(end?.velocity ?? { x: 0, y: 0 }, { x: 0, y: 0 }, 0).y).toBeCloseTo(-1.5, 9);
-	});
-
-	it("keeps a diagonal swipe diagonal", () => {
-		const stream = new WheelStream();
-		for (let i = 0; i < 10; i++) stream.add("pan", -6, -8, i * 10);
-		const v = stream.end()?.velocity;
-		expect(v?.x).toBeCloseTo(-0.6, 9);
-		expect(v?.y).toBeCloseTo(-0.8, 9);
-	});
-
-	it("does not compound with OS momentum: a tapered stream ends too slow to fling", () => {
-		const stream = new WheelStream();
-		// A fast swipe, then the OS's own momentum decaying for half a second.
-		swipe(stream, 10, 10, () => 20);
-		swipe(stream, 50, 10, (i) => 20 * Math.exp(-i / 8), 100);
-		const end = stream.end();
-		expect(Math.hypot(end?.velocity.x ?? 0, end?.velocity.y ?? 0)).toBeLessThan(PAN_MIN_FLING_VELOCITY);
-		expect(launchVelocity(end?.velocity ?? { x: 0, y: 0 }, { x: 0, y: 0 }, 0)).toEqual({ x: 0, y: 0 });
-	});
-
-	it("starts afresh after a pause, or when a pan turns into a zoom", () => {
-		const stream = new WheelStream();
-		swipe(stream, 10, 10, () => 50);
-		// A pause, then one slow event: the old swipe's speed is gone.
-		stream.add("pan", 0, -1, 90 + WHEEL_STREAM_GAP_MS + 1);
-		expect(stream.end()?.velocity).toEqual({ x: 0, y: 0 });
-
-		swipe(stream, 10, 10, () => 50);
-		for (let i = 0; i < 5; i++) stream.add("zoom", 0.01, 0, 100 + i * 10);
-		const end = stream.end();
-		expect(end?.kind).toBe("zoom");
-		expect(end?.velocity.x).toBeCloseTo(0.001, 9);
-	});
-
-	it("forgets the stream once ended", () => {
-		const stream = new WheelStream();
-		swipe(stream, 5, 10, () => 10);
-		stream.end();
-		expect(stream.end()).toBeNull();
 	});
 });

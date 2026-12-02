@@ -61,7 +61,7 @@ While you edit a node's text, ++ctrl+arrow++ jumps by words as usual.
 
 The map auto-frames all content when the view first opens.
 
-Panning and zooming carry momentum, as they do on a touch screen: fling a drag or a touchpad swipe and the map coasts on and slows to a stop, and each mouse wheel notch glides rather than jumps. Click, scroll or touch the map to stop a coast. The [Organic and Planets layouts](cosmos.md) keep scroll to zoom.
+Fling a drag and the map coasts on and slows to a stop, as it does on a touch screen. Click, scroll or touch the map to stop a coast. Each mouse wheel notch glides rather than jumps. A touchpad's two-finger scroll and pinch follow your fingers exactly and stop where they stop, so small, precise moves stay put. Where your system adds its own scroll momentum after you lift your fingers (macOS does), the map follows that. The [Organic and Planets layouts](cosmos.md) keep scroll to zoom.
 
 !!! tip "Pan from anywhere in reading mode"
     In [reading mode](index.md#reading-mode) you can start a pan by dragging *any*where — including on top of a node — instead of hunting for empty canvas. This is what makes one-finger panning practical on a phone, where a tap-drag would otherwise grab a node.

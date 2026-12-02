@@ -28,6 +28,8 @@
  * place and the rest of the view can keep reasoning in `viewBox` terms.
  */
 
+import type { WheelSource } from "./cosmos/wheel-input";
+
 export interface ViewBox {
 	x: number;
 	y: number;
@@ -248,10 +250,40 @@ export type WheelMove = { kind: "pan"; x: number; y: number } | { kind: "zoom"; 
  * Lines and pages are taken as 16 and 100 px, as OrbitControls does.
  */
 export function wheelMove(e: WheelDelta): WheelMove {
-	const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 100 : 1;
+	const unit = wheelUnitPx(e.deltaMode);
 	const dx = e.deltaX * unit;
 	const dy = e.deltaY * unit;
 	if (e.ctrlKey || e.metaKey) return { kind: "zoom", logZoom: -dy * PINCH_ZOOM_GAIN };
 	if (e.shiftKey && dx === 0) return { kind: "pan", x: dy, y: 0 };
 	return { kind: "pan", x: dx, y: dy };
+}
+
+/** Screen px per unit of a wheel delta: lines and pages are taken as 16 and 100 px. */
+function wheelUnitPx(deltaMode: number): number {
+	return deltaMode === 1 ? 16 : deltaMode === 2 ? 100 : 1;
+}
+
+/**
+ * The smallest wheel event, in screen px, that is eased in rather than applied
+ * at once. A mouse notch is 100 or 120 px, about 53 on Linux, or those over
+ * the display scale (about 27 for Linux at 200%). A touchpad's first event
+ * of a careful move is a few px.
+ */
+export const WHEEL_NOTCH_MIN_PX = 20;
+
+/**
+ * Whether wheel event `e` glides in, as a mouse wheel's notch, rather than
+ * moving the map at once (T143). A touchpad's events never glide: the map
+ * follows the fingers 1:1 and stops where they stop.
+ *
+ * `WheelClassifier` calls a gesture's first event or two a wheel until a
+ * second axis or a fine step shows, so its verdict alone would glide the start
+ * of every touchpad move. A notch is big, though, so a small event moves at
+ * once whatever the classifier says: a careful touchpad move is 1:1 from its
+ * first event, and a small wheel step (macOS's 4 px, a high-resolution
+ * wheel's fraction) is too small for a glide to matter.
+ */
+export function wheelGlides(e: Pick<WheelDelta, "deltaX" | "deltaY" | "deltaMode">, source: WheelSource): boolean {
+	if (source !== "wheel") return false;
+	return Math.hypot(e.deltaX, e.deltaY) * wheelUnitPx(e.deltaMode) >= WHEEL_NOTCH_MIN_PX;
 }

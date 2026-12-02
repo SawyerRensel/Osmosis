@@ -15,19 +15,20 @@
  * Click the readout to put Obsidian's `mix-blend-mode` back on callouts in
  * nodes (T142 turns it off in 2D), to read what the blend costs.
  *
- * The `wheel` line follows the last wheel stream (T143): how the classifier
- * read it, how long it ran, the sizes of its last few events, and whether our
- * own coast started when it stopped. Deltas that taper to nothing over a few
- * hundred ms after the fingers lift are the OS's momentum; a stream that stops
- * at full size is a touchpad that sends none, and ours coasts instead.
+ * The `wheel` line follows the last wheel gesture (T143): how the classifier
+ * read it, how long it ran, the sizes of its last few events, and how many of
+ * them glided in as mouse notches rather than moving the map at once. A mouse
+ * notch should glide; a touchpad's events should all be 1:1. Deltas that taper
+ * to nothing over a few hundred ms after the fingers lift are the OS's
+ * momentum; a stream that stops at full size is a touchpad that sends none.
  */
 
 import type { ParseCache } from "../cache";
 import { Rolling, loafLine, untimedMs } from "../perf-stats";
 import { PerfGauge, PERF_REFRESH_MS, PERF_WINDOW_MS } from "./PerfGauge";
-import { WHEEL_STREAM_GAP_MS } from "../mindmap-inertia";
+import { GESTURE_GAP_MS } from "../cosmos/wheel-input";
 
-/** How many of a wheel stream's last event sizes the readout lists. */
+/** How many of a wheel gesture's last event sizes the readout lists. */
 const WHEEL_TAIL = 8;
 
 /** On the map container: Obsidian's callout blend restored, for the readout's A/B (see styles.css). */
@@ -72,8 +73,8 @@ export class MindMapPerf {
 	private lastOpen: { firstView: number; settled: number | null } | null = null;
 	/** When the edit in flight began, or 0. */
 	private editAt = 0;
-	/** The last wheel stream, for the `wheel` line. */
-	private wheel: { source: string; kind: string; events: number; start: number; last: number; mode: number; tail: number[]; end: string } | null = null;
+	/** The last wheel gesture, for the `wheel` line. */
+	private wheel: { source: string; kind: string; events: number; glided: number; start: number; last: number; mode: number; tail: number[] } | null = null;
 	private readonly restoreParse: () => void;
 
 	constructor(private readonly container: HTMLElement, cache: ParseCache, private readonly counts: () => MindMapCounts) {
@@ -114,27 +115,21 @@ export class MindMapPerf {
 		this.jsSincePost += ms;
 	}
 
-	/** A wheel event of `size` px (hypot of its deltas) at `t`, as classified and read (T143). */
-	wheelEvent(source: string, kind: string, size: number, mode: number, t: number): void {
+	/** A wheel event of `size` px (hypot of its deltas) at `t`, as classified and read, and whether it glided (T143). */
+	wheelEvent(source: string, kind: string, size: number, mode: number, glided: boolean, t: number): void {
 		if (!this.gauge.shown) return;
 		let wheel = this.wheel;
-		if (wheel === null || t - wheel.last > WHEEL_STREAM_GAP_MS) {
-			wheel = this.wheel = { source, kind, events: 0, start: t, last: t, mode, tail: [], end: "" };
+		if (wheel === null || t - wheel.last > GESTURE_GAP_MS) {
+			wheel = this.wheel = { source, kind, events: 0, glided: 0, start: t, last: t, mode, tail: [] };
 		}
 		wheel.source = source;
 		wheel.kind = kind;
 		wheel.mode = mode;
 		wheel.events++;
+		if (glided) wheel.glided++;
 		wheel.last = t;
 		wheel.tail.push(size);
 		if (wheel.tail.length > WHEEL_TAIL) wheel.tail.shift();
-	}
-
-	/** The touchpad's stream stopped at `speed` (px/ms for a pan, ln zoom/ms for a zoom); whether our coast started. */
-	wheelEnded(kind: string, speed: number, coasts: boolean): void {
-		if (!this.gauge.shown || this.wheel === null) return;
-		const digits = kind === "zoom" ? 4 : 2;
-		this.wheel.end = `${coasts ? "coast" : "no coast"} at ${speed.toFixed(digits)}/ms`;
 	}
 
 	/** The viewport moved by transforming the painted layer (T87). */
@@ -245,7 +240,8 @@ export class MindMapPerf {
 		if (wheel === null) return "wheel: —";
 		const tail = wheel.tail.map((size) => size.toFixed(size < 10 ? 1 : 0)).join(" ");
 		const span = (wheel.last - wheel.start).toFixed(0);
-		return `wheel: ${wheel.source} ${wheel.kind} (mode ${wheel.mode})  ${wheel.events} events in ${span} ms  last sizes ${tail}  ${wheel.end || "(glide)"}`;
+		const glided = wheel.glided === 0 ? "all 1:1" : `${wheel.glided} glided`;
+		return `wheel: ${wheel.source} ${wheel.kind} (mode ${wheel.mode})  ${wheel.events} events in ${span} ms  last sizes ${tail}  ${glided}`;
 	}
 
 	private commitLine(ms: (value: number | null, digits?: number) => string): string {

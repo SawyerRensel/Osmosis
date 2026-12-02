@@ -62,7 +62,7 @@ import { mergeStyleOverride } from "../style-write";
 import type { NodeStyleContext, NodeStyleHost } from "./style-host";
 import { createShapeElement, getShapeInsets } from "../shapes";
 import { BOUNDARY_PADDING, boundaryShapes, resolveBoundary, roundedHullPath } from "../boundary";
-import { viewBoxTransform, clientToUser, layerTransform, layerTransformCss, moveKind, wheelMove, type ViewBox } from "../mindmap-viewport";
+import { viewBoxTransform, clientToUser, layerTransform, layerTransformCss, moveKind, wheelGlides, wheelMove, type ViewBox } from "../mindmap-viewport";
 import { drawWithinBudget, fitViewBox, rectInView } from "../mindmap-cull";
 import { planReuse, translateAttr, type DrawnGroup, type WantedNode } from "../mindmap-reuse";
 import { PROBE_BIG, PROBE_SMALL, measureOrder, planFirstView, probeSizes, settledWith, unsettledOf } from "../mindmap-progressive";
@@ -74,8 +74,6 @@ import {
 	SPRING_EPSILON_PX,
 	WHEEL_GLIDE_EPSILON_PX,
 	WHEEL_GLIDE_EPSILON_ZOOM,
-	WHEEL_STREAM_GAP_MS,
-	WheelStream,
 	ZOOM_FRICTION,
 	ZOOM_MIN_VELOCITY,
 	applyRubberBand,
@@ -471,10 +469,10 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 
 	// Inertia (`src/mindmap-inertia.ts` holds the maths).
 	//
-	// Touch and mouse drags fling alike, and a touchpad's wheel stream coasts
-	// when it stops (T143). The pan bounds and their rubber band stay touch
-	// only — desktop keeps its unbounded pan. A touchpad whose OS sends its own
-	// momentum events does not get a second coast: see `WheelStream`.
+	// Touch and mouse drags fling alike (T143). The pan bounds and their rubber
+	// band stay touch only — desktop keeps its unbounded pan. A touchpad's wheel
+	// events never coast: the map follows the fingers 1:1, and any momentum
+	// the OS sends arrives as more wheel events.
 	/** Recent finger positions, screen px, for the flick velocity estimate. */
 	private panSamples: Sample[] = [];
 	/** Recent zoom levels as ln(zoom), for the pinch velocity estimate. */
@@ -515,15 +513,12 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 	private zoomAnchor = { x: 0, y: 0 };
 	private inertiaRafId: number | null = null;
 	private inertiaLastFrame = 0;
-	/** The running coast is a touch one, held inside the pan bounds; a mouse or wheel coast is unbounded. */
+	/** The running coast is a touch one, held inside the pan bounds; a mouse fling's coast is unbounded. */
 	private coastBounded = false;
 	/** Tells a mouse wheel's notches from a touchpad's stream (shared with Cosmos). */
 	private readonly wheelClassifier = new WheelClassifier();
 	/** What is left of the mouse wheel's notches to glide through: screen px of pan, ln(zoom). */
 	private wheelGlide = { x: 0, y: 0, zoom: 0 };
-	/** The touchpad's wheel stream, and the timer that sees it stop. */
-	private readonly wheelStream = new WheelStream();
-	private wheelStreamTimer: number | null = null;
 	/**
 	 * Where and when the second-to-last finger of a pinch lifted, while the map
 	 * waits to see whether the last one is dragging or leaving.
@@ -4551,11 +4546,6 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 		this.panVelocity = { x: 0, y: 0 };
 		this.zoomVelocity = 0;
 		this.wheelGlide = { x: 0, y: 0, zoom: 0 };
-		this.wheelStream.reset();
-		if (this.wheelStreamTimer !== null) {
-			window.clearTimeout(this.wheelStreamTimer);
-			this.wheelStreamTimer = null;
-		}
 	}
 
 	private wheelGliding(): boolean {
@@ -4602,8 +4592,7 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 
 		const step = integrateDecay(this.zoomVelocity, ZOOM_FRICTION, dt);
 		this.zoomVelocity = step.velocity;
-		// About the centre the fingers (or the cursor) left behind rather than a
-		// live one.
+		// About the centre the fingers left behind rather than a live one.
 		if (!this.zoomAbout(this.zoomAnchor.x, this.zoomAnchor.y, step.delta)) {
 			// Pinned against a zoom limit — nothing left to coast into.
 			this.zoomVelocity = 0;
@@ -4628,6 +4617,15 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 		this.viewBox.h *= scale;
 		this.zoom = newZoom;
 		return true;
+	}
+
+	/** Apply what is left of the wheel's glide at once. */
+	private finishWheelGlide(): void {
+		const glide = this.wheelGlide;
+		if (glide.zoom !== 0) this.zoomAbout(this.zoomAnchor.x, this.zoomAnchor.y, glide.zoom);
+		this.viewBox.x += glide.x / this.zoom;
+		this.viewBox.y += glide.y / this.zoom;
+		this.wheelGlide = { x: 0, y: 0, zoom: 0 };
 	}
 
 	/** One frame of the mouse wheel's glide (T143): its share of the notches still pending. */
@@ -4759,9 +4757,10 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 	/**
 	 * A plain wheel pans the map, both axes at once, and Ctrl or Cmd + wheel (or
 	 * a pinch) zooms around the cursor; `wheelMove` reads which (T143). A mouse
-	 * wheel's notch glides there over a short ease. A touchpad's stream moves
-	 * the map at once, under the fingers, and coasts on when it stops. A wheel
-	 * event stops any coast already running, but adds to a glide.
+	 * wheel's notch glides there over a short ease. Everything else, a
+	 * touchpad's events above all, moves the map at once and stops with them:
+	 * no coast of ours follows (`wheelGlides` decides). A wheel event stops any
+	 * coast already running, but adds to a glide.
 	 */
 	private handleWheel = (e: WheelEvent): void => {
 		e.preventDefault();
@@ -4776,11 +4775,12 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 			deltaMode: e.deltaMode,
 			t: e.timeStamp,
 		});
-		this.perf?.wheelEvent(source, move.kind, Math.hypot(e.deltaX, e.deltaY), e.deltaMode, e.timeStamp);
-		if (move.kind === "zoom") this.zoomAnchor = { x: e.clientX, y: e.clientY };
+		const glides = wheelGlides(e, source);
+		this.perf?.wheelEvent(source, move.kind, Math.hypot(e.deltaX, e.deltaY), e.deltaMode, glides, e.timeStamp);
 
-		if (source === "wheel") {
+		if (glides) {
 			if (move.kind === "zoom") {
+				this.zoomAnchor = { x: e.clientX, y: e.clientY };
 				this.wheelGlide.zoom += move.logZoom;
 			} else {
 				this.wheelGlide.x += move.x;
@@ -4790,40 +4790,17 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 			return;
 		}
 
+		// A glide still running here is a touchpad's first event, read as a notch
+		// before the classifier knew better: catch up with the fingers now
+		// rather than glide behind them.
+		if (source === "touchpad") this.finishWheelGlide();
 		if (move.kind === "zoom") {
 			this.zoomAbout(e.clientX, e.clientY, move.logZoom);
-			this.wheelStream.add("zoom", move.logZoom, 0, e.timeStamp);
 		} else {
 			this.viewBox.x += move.x / this.zoom;
 			this.viewBox.y += move.y / this.zoom;
-			// Recorded the way the content moves, so its velocity reads like a
-			// finger's (`panVelocity`).
-			this.wheelStream.add("pan", -move.x, -move.y, e.timeStamp);
 		}
-		if (this.wheelStreamTimer !== null) window.clearTimeout(this.wheelStreamTimer);
-		this.wheelStreamTimer = window.setTimeout(this.endWheelStream, WHEEL_STREAM_GAP_MS);
 		this.updateViewBox();
-	};
-
-	/** The touchpad's wheel stream has stopped: coast on at the speed it ended at. */
-	private endWheelStream = (): void => {
-		this.wheelStreamTimer = null;
-		const end = this.wheelStream.end();
-		if (!end) return;
-		this.coastBounded = false;
-		let speed: number;
-		if (end.kind === "zoom") {
-			this.zoomVelocity = end.velocity.x;
-			speed = Math.abs(end.velocity.x);
-		} else {
-			// Below the fling threshold this is zero: the stream was a placement,
-			// or the OS's own momentum that has already tapered off.
-			this.panVelocity = launchVelocity(end.velocity, { x: 0, y: 0 }, 0);
-			speed = Math.hypot(end.velocity.x, end.velocity.y);
-		}
-		const coasts = this.zoomVelocity !== 0 || this.panVelocity.x !== 0 || this.panVelocity.y !== 0;
-		this.perf?.wheelEnded(end.kind, speed, coasts);
-		if (coasts) this.startInertia();
 	};
 
 	private getClickedNodeId(e: { target: EventTarget | null }): string | null {
