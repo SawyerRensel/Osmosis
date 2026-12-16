@@ -1,10 +1,10 @@
 ---
 title: 3D Graph - Overlay toggles hide plates and re-settle
-summary: "The Overlays menu is sticky (only its button and Escape close it); Tags and Unresolved links off hide their plates as Attachments does; every edge-kind toggle except Hierarchy stops its edges pulling and re-settles the loaded nodes; a new Forces toggle, Links pull, turns link pull off while links still draw."
+summary: The Overlays menu is sticky (only its button and Escape close it); Tags and Unresolved links off hide their plates as Attachments does; every edge-kind toggle except Hierarchy stops its edges pulling and re-settles the loaded nodes; a new Forces toggle, Links pull, turns link pull off while links still draw.
 tags:
   - task
 calendar:
-  - Bug Report
+  - Optimization
 context:
 people:
 location:
@@ -13,9 +13,8 @@ related:
   - "[[3D Graph - Flatten branches]]"
 status: Done
 priority:
-progress:
 date_created: "2026-11-07T14:50:00.000Z"
-date_modified: "2026-11-17T00:43:08.000Z"
+date_modified: "2026-11-21T20:23:03.214Z"
 date_start_scheduled: "2026-11-07T14:55:00.000Z"
 date_start_actual: "2026-11-07T14:55:00.000Z"
 date_end_scheduled: "2026-11-17T00:43:08.000Z"
@@ -26,7 +25,8 @@ children:
 blocked_by:
 cover:
 color:
-pull_request: https://github.com/SawyerRensel/Osmosis/pull/48
+progress:
+pull_request: "https://github.com/SawyerRensel/Osmosis/pull/48"
 ---
 
 # Bug Report

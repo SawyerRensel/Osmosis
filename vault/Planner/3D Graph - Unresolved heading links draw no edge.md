@@ -1,10 +1,10 @@
 ---
-title: "3D Graph - Unresolved heading links draw no edge"
-summary: "Round 11 (T81). A link to a heading or block that does not exist yet draws no edge (same note or cross-note) until it exists; a newly spawned plate never gets a stray edge to the root while being edited."
+title: 3D Graph - Unresolved heading links draw no edge
+summary: Round 11 (T81). A link to a heading or block that does not exist yet draws no edge (same note or cross-note) until it exists; a newly spawned plate never gets a stray edge to the root while being edited.
 tags:
   - task
 calendar:
-  - Bug Report
+  - Bug
 context:
 people:
 location:
@@ -12,9 +12,8 @@ related:
   - "[[3D Graph - Planets mode]]"
 status: Done
 priority:
-progress:
 date_created: "2026-11-15T21:50:00.000Z"
-date_modified: "2026-11-17T00:43:08.000Z"
+date_modified: "2026-11-21T20:23:19.719Z"
 date_start_scheduled: "2026-11-15T21:51:08.000Z"
 date_start_actual: "2026-11-15T21:51:08.000Z"
 date_end_scheduled: "2026-11-17T00:43:08.000Z"
@@ -34,7 +33,8 @@ children:
 blocked_by:
 cover:
 color:
-pull_request: https://github.com/SawyerRensel/Osmosis/pull/48
+progress:
+pull_request: "https://github.com/SawyerRensel/Osmosis/pull/48"
 ---
 
 # 3D Graph - Unresolved heading links draw no edge (T81)

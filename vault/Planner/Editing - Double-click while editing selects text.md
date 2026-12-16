@@ -1,10 +1,10 @@
 ---
-title: "Editing - Double-click while editing selects text"
-summary: "Round 11 (T82). In the 3D plate editor and the 2D inline node editor, a double-click selects a word like note edit mode instead of saving."
+title: Editing - Double-click while editing selects text
+summary: Round 11 (T82). In the 3D plate editor and the 2D inline node editor, a double-click selects a word like note edit mode instead of saving.
 tags:
   - task
 calendar:
-  - Bug Report
+  - Optimization
 context:
 people:
 location:
@@ -12,9 +12,8 @@ related:
   - "[[Mind Map - Shift+Enter adds a sibling above]]"
 status: Done
 priority:
-progress:
 date_created: "2026-11-15T21:50:00.000Z"
-date_modified: "2026-11-17T00:43:08.000Z"
+date_modified: "2026-11-21T20:23:26.577Z"
 date_start_scheduled: "2026-11-15T21:57:00.000Z"
 date_start_actual: "2026-11-15T21:57:00.000Z"
 date_end_scheduled: "2026-11-17T00:43:08.000Z"
@@ -34,7 +33,8 @@ children:
 blocked_by:
 cover:
 color:
-pull_request: https://github.com/SawyerRensel/Osmosis/pull/48
+progress:
+pull_request: "https://github.com/SawyerRensel/Osmosis/pull/48"
 ---
 
 # Editing - Double-click while editing selects text (T82)
