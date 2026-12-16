@@ -43,7 +43,8 @@ import { mergeNoteData } from "../store/sidecar";
 import { canConvertBranch, convertBranchToNote } from "../convert-branch";
 import { nodePathAt } from "../mindmap-links";
 import { readMapState, writeMapState } from "../mindmap-state";
-import { landingChain, landingZoom, readLanding, type Landing, type LiftOff, type MapBox } from "../cosmos/liftoff";
+import { focusChain, readMapFocus, type MapFocus } from "../cosmos/swap-focus";
+import { engineFor } from "../note-layout";
 import {
 	computeLayout,
 	LayoutNode,
@@ -61,7 +62,7 @@ import { mergeStyleOverride } from "../style-write";
 import type { NodeStyleContext, NodeStyleHost } from "./style-host";
 import { createShapeElement, getShapeInsets } from "../shapes";
 import { BOUNDARY_PADDING, boundaryShapes, resolveBoundary, roundedHullPath } from "../boundary";
-import { viewBoxTransform, clientToUser, layerTransform, layerTransformCss, moveKind, wheelLogZoom, type ViewBox } from "../mindmap-viewport";
+import { viewBoxTransform, clientToUser, layerTransform, layerTransformCss, moveKind, wheelGlides, wheelMove, type ViewBox } from "../mindmap-viewport";
 import { drawWithinBudget, fitViewBox, rectInView } from "../mindmap-cull";
 import { planReuse, translateAttr, type DrawnGroup, type WantedNode } from "../mindmap-reuse";
 import { PROBE_BIG, PROBE_SMALL, measureOrder, planFirstView, probeSizes, settledWith, unsettledOf } from "../mindmap-progressive";
@@ -71,6 +72,8 @@ import {
 	PAN_FRICTION,
 	PAN_MIN_VELOCITY,
 	SPRING_EPSILON_PX,
+	WHEEL_GLIDE_EPSILON_PX,
+	WHEEL_GLIDE_EPSILON_ZOOM,
 	ZOOM_FRICTION,
 	ZOOM_MIN_VELOCITY,
 	applyRubberBand,
@@ -81,9 +84,11 @@ import {
 	pruneSamples,
 	springStep,
 	springTarget,
+	wheelGlideStep,
 	type Range,
 	type Sample,
 } from "../mindmap-inertia";
+import { WheelClassifier } from "../cosmos/wheel-input";
 import { exceedsDragThreshold, nodeDragPans } from "../mindmap-gesture";
 import { movedPastSlop } from "../pointer-gesture";
 import { ToolRibbon, syncNavbar, type ButtonDef, type NavbarHost, type ToolbarState } from "./ToolRibbon";
@@ -96,8 +101,7 @@ import {
 import { EditorSelection } from "@codemirror/state";
 /* eslint-disable-next-line import/no-extraneous-dependencies -- Same as above: @codemirror/view is provided by Obsidian, never bundled. */
 import { EditorView } from "@codemirror/view";
-import { CLOZE_BLANK, splitFenceHeader } from "../card-gen/explicit";
-import { colourAnswer, colourBlank, parseHighlightToken } from "../card-gen/cloze-colour";
+import { CLOZE_BLANK, splitFenceHeader, wholeClozeSides } from "../card-gen/explicit";
 import { fenceDiagrams, fenceId } from "../card-gen/occlusion";
 import { lineCardId } from "../card-gen/line-cards";
 import {
@@ -113,11 +117,12 @@ import {
 	mindmapStudyKeys,
 } from "../study/mindmap-study";
 import { countNoteSession, type NoteSessionCard } from "../study/session-counts";
+import { previewCardId, renderRatingBar } from "../study/rating-bar";
 import type { Card, CardOcclusion, OcclusionSet } from "../database/types";
 import { peekIcon } from "./LineRevealProcessor";
 import { StudyProgressStrip } from "./StudyProgressStrip";
 import { addPaneMenuItems, arrangeViewHeader } from "./ViewHeader";
-import { readingToggle } from "../view-header";
+import { STYLE_ACTION, readingToggle } from "../view-header";
 import { overlayMasks, removeMaskOverlays, renderOcclusion } from "./OcclusionRenderer";
 import { resolveDefaultReadingMode } from "../reading-mode";
 import type { FSRSRating } from "../database/FSRSScheduler";
@@ -296,7 +301,7 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 	private readonly edits: EditPipeline;
 	private historyKey: string | null = null;
 	private releaseHistory: (() => void) | null = null;
-	/** Cosmos's state (depth, backlinks, follow) from the last toggle into this map, handed back on the next toggle to 3D. */
+	/** Cosmos's state (depth, backlinks, follow) from the last swap into this map, handed back on the next swap to Cosmos. */
 	private cosmosState: Record<string, unknown> | null = null;
 
 	// Deferred re-sync. A schedule flush writes only frontmatter, so the map
@@ -461,11 +466,12 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 	private pinchPanActive = false;
 	private lastPointerType = "mouse";
 
-	// Touch inertia (`src/mindmap-inertia.ts` holds the maths).
+	// Inertia (`src/mindmap-inertia.ts` holds the maths).
 	//
-	// Touch only: trackpads already emit OS-level momentum wheel events, so a
-	// coast of our own would compound with theirs. Everything below stays inert
-	// for mouse input, bounds included — desktop keeps its unbounded pan.
+	// Touch and mouse drags fling alike (T143). The pan bounds and their rubber
+	// band stay touch only — desktop keeps its unbounded pan. A touchpad's wheel
+	// events never coast: the map follows the fingers 1:1, and any momentum
+	// the OS sends arrives as more wheel events.
 	/** Recent finger positions, screen px, for the flick velocity estimate. */
 	private panSamples: Sample[] = [];
 	/** Recent zoom levels as ln(zoom), for the pinch velocity estimate. */
@@ -502,10 +508,16 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 	 * not also a tap, which matters in peek/study where a tap is a reveal.
 	 */
 	private panCommitted = false;
-	/** Screen point the coasting zoom scales about — the last pinch centre. */
+	/** Screen point the coasting or gliding zoom scales about: the last pinch centre, or the wheel's cursor. */
 	private zoomAnchor = { x: 0, y: 0 };
 	private inertiaRafId: number | null = null;
 	private inertiaLastFrame = 0;
+	/** The running coast is a touch one, held inside the pan bounds; a mouse fling's coast is unbounded. */
+	private coastBounded = false;
+	/** Tells a mouse wheel's notches from a touchpad's stream (shared with Cosmos). */
+	private readonly wheelClassifier = new WheelClassifier();
+	/** What is left of the mouse wheel's notches to glide through: screen px of pan, ln(zoom). */
+	private wheelGlide = { x: 0, y: 0, zoom: 0 };
 	/**
 	 * Where and when the second-to-last finger of a pinch lifted, while the map
 	 * waits to see whether the last one is dragging or leaving.
@@ -617,9 +629,12 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 				plugins: { plugins: Record<string, OsmosisPlugin> };
 			}
 		).plugins.plugins["osmosis"] as OsmosisPlugin;
+		// Its own cache, never the map's: expanding a map splices embedded nodes
+		// into its cached tree, and an embed of that note read from there would
+		// take them for the note's own (and edits would write to the wrong file).
 		this.transclusionResolver = new TransclusionResolver(
 			this.app,
-			this.cache,
+			new ParseCache(),
 		);
 		this.edits = new EditPipeline(
 			this.app,
@@ -726,12 +741,11 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 		}, 0);
 	}
 
-	/** The ⋯ menu: Find, Replace, Style, Pin and Peek (`PANE_MENU`), ahead of Obsidian's own entries. */
+	/** The ⋯ menu: Find, Replace, Pin and Peek (`PANE_MENU`), ahead of Obsidian's own entries. */
 	onPaneMenu(menu: Menu, source: string): void {
 		addPaneMenuItems(menu, "2d", {
 			find: { onClick: () => this.openFind("query") },
 			replace: { onClick: () => this.openFind("replace") },
-			style: { onClick: () => void this.plugin.activatePropertiesSidebar() },
 			pin: { onClick: () => this.togglePin(), checked: this.isPinned },
 			peek: { onClick: () => this.toggleMindmapPeek(), checked: this.mindmapStudyMode === "peek", icon: peekIcon() },
 		});
@@ -755,7 +769,7 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 
 	async setState(state: Record<string, unknown>, result: ViewStateResult): Promise<void> {
 		const saved = readMapState(state);
-		// Cosmos's own state (depth, backlinks, follow), handed over by its 2D/3D toggle and handed back by ours. Not kept in getState.
+		// Cosmos's own state (depth, backlinks, follow), handed over when it swaps this leaf to the mind map and handed back by our swap. Not kept in getState.
 		if (typeof state?.graph3d === "object" && state.graph3d !== null) this.cosmosState = state.graph3d as Record<string, unknown>;
 		if (saved.readingMode !== null) {
 			this.setReadingMode(saved.readingMode);
@@ -774,9 +788,9 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 				// The old viewport means nothing on another note's map; history
 				// and link targets re-place it through setEphemeralState.
 				if (switching) this.fitToView();
-				// Cosmos's 2D/3D toggle names the line it had focused, and its zoom. Not kept in getState.
-				const landing = readLanding(state.landing);
-				if (landing !== null) await this.land(landing);
+				// A swap from Cosmos names the line it had focused. Not kept in getState.
+				const swapFocus = readMapFocus(state.swapFocus);
+				if (swapFocus !== null) await this.land(swapFocus);
 				(this.leaf as unknown as { updateHeader(): void }).updateHeader();
 			}
 		}
@@ -784,51 +798,38 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 	}
 
 	/**
-	 * The 2D/3D toggle (the header's pill, and its command): show this note as Cosmos in this leaf,
-	 * lifting off from the map as it is drawn now (see `cosmos/liftoff.ts`).
-	 * A peek or study session ends first, flushing its ratings. The note's undo
-	 * history is held across the swap. Its embedded notes' are not: nothing
-	 * holds them now, and an entry is dropped only when the last holder of one
-	 * of its files lets go, so holding them for the swap could only drop them.
+	 * Show a note in Cosmos in this leaf: this note, whose layout became
+	 * Organic or Planets (`plugin.setNoteLayout`), centred on the selected
+	 * line; or `followed`, a note Follow active note moved to, with Cosmos
+	 * following on and the leaf left in the background. A peek or study session
+	 * ends first, flushing its ratings. The note's undo history is held across
+	 * the swap. Its embedded notes' are not: nothing holds them now, and an
+	 * entry is dropped only when the last holder of one of its files lets go,
+	 * so holding them for the swap could only drop them.
 	 */
-	async switchTo3D(): Promise<void> {
-		const file = this.currentFile;
-		const tree = this.currentTree;
-		const layout = this.currentLayout;
-		if (!file || !tree || !layout) return;
+	async swapToCosmos(followed?: TFile): Promise<void> {
+		const file = followed ?? this.currentFile;
+		if (!file) return;
 		if (this.mindmapStudyMode !== "off") this.exitMindmapStudyMode();
-		const fileOf = edit.buildContainingFileMap(tree.root, file.path);
-		const dx = this.getOffsetX();
-		const dy = this.getOffsetY();
-		const boxOf = (node: LayoutNode): MapBox => ({
-			path: fileOf.get(node.source.id) ?? file.path,
-			start: node.source.range.start,
-			root: node.source.type === "root",
-			x: node.rect.x + dx,
-			y: node.rect.y + dy,
-			width: node.rect.width,
-			height: node.rect.height,
-		});
-		const selected = this.selectedNodeId ? this.nodeMap.get(this.selectedNodeId) : undefined;
-		const focus = selected ? boxOf(selected) : null;
-		const liftOff: LiftOff = {
-			boxes: layout.nodes.map(boxOf),
-			viewport: { ...this.viewBox },
-			focus: focus && { path: focus.path, start: focus.start, root: focus.root },
-		};
-		const state = { ...this.cosmosState, focus: file.path, liftOff, map: writeMapState(file.path, this.isPinned, this.isReadingMode) };
-		await this.plugin.swapLeafView(this.leaf, "3d", state, [file.path]);
+		let swapFocus: MapFocus | null = null;
+		const selected = followed || !this.currentTree || !this.selectedNodeId ? undefined : this.nodeMap.get(this.selectedNodeId);
+		if (selected && this.currentTree) {
+			const root = selected.source.type === "root";
+			const path = edit.buildContainingFileMap(this.currentTree.root, file.path).get(selected.source.id) ?? file.path;
+			swapFocus = { path, start: selected.source.range.start, root };
+		}
+		const cosmos = followed ? { ...this.cosmosState, follow: true } : this.cosmosState;
+		const state = { ...cosmos, focus: file.path, swapFocus, map: writeMapState(file.path, followed ? false : this.isPinned, this.isReadingMode) };
+		await this.plugin.swapLeafView(this.leaf, "cosmos", state, [file.path], !followed);
 	}
 
 	/**
-	 * Land a hand-over from Cosmos's toggle: select the line it had
-	 * focused (expanding what hides it) and centre on it, at the zoom that
-	 * draws a line as tall as its plate was on screen. With no line, the zoom
-	 * still carries and the map centres on its root.
+	 * Land a swap from Cosmos: select the line it had focused (expanding what
+	 * hides it) and centre on it. With no line there, the map stays as opened.
 	 */
-	private async land({ focus, platePx }: Landing): Promise<void> {
+	private async land(focus: MapFocus): Promise<void> {
 		if (!this.currentTree || !this.currentFile) return;
-		const chain = landingChain(this.currentTree.root, this.currentFile.path, focus);
+		const chain = focusChain(this.currentTree.root, this.currentFile.path, focus);
 		let expanded = false;
 		for (const ancestor of chain.slice(0, -1)) {
 			expanded = this.collapsedIds.delete(ancestor.id) || expanded;
@@ -837,21 +838,11 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 		// measures the rest).
 		if (expanded || this.progressive) await this.render();
 
-		const rect = this.contentEl.getBoundingClientRect();
-		const zoomed = platePx !== null && this.currentLayout !== null && rect.width > 0 && rect.height > 0;
-		if (zoomed && this.currentLayout) {
-			const lines = this.currentLayout.nodes.filter((n) => n.source.type !== "root").map((n) => n.rect);
-			this.zoom = landingZoom(platePx, lines, MIN_ZOOM, MAX_ZOOM);
-			this.viewBox.w = rect.width / this.zoom;
-			this.viewBox.h = rect.height / this.zoom;
-		}
 		const target = chain[chain.length - 1];
 		const layoutNode = target ? this.nodeMap.get(target.id) : undefined;
 		if (target && layoutNode) {
 			this.selectNode(target.id);
 			this.centerOnNode(layoutNode);
-		} else if (zoomed) {
-			this.centerOnRoot();
 		}
 	}
 
@@ -1058,9 +1049,6 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 		};
 	}
 
-	/** Match ==term== or **term** cloze deletions. A colour emoji opening a `==` one is part of its body (`cloze-colour.ts`). */
-	private static readonly CLOZE_REGEX = /==([^=]+)==|\*\*([^*]+)\*\*/g;
-
 	/**
 	 * If `content` is an ```osmosis fence with cloze deletions (no *** separator),
 	 * return { front, back } with all clozes blanked in front.
@@ -1071,23 +1059,8 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 		const text = contentLines.join("\n").trim();
 		if (!text) return null;
 
-		const clozeMatches = [...text.matchAll(MindMapView.CLOZE_REGEX)];
-		if (clozeMatches.length === 0) return null;
-
-		const front = text.replace(MindMapView.CLOZE_REGEX, (full) =>
-			colourBlank(CLOZE_BLANK, full.startsWith("==") ? parseHighlightToken(full).colour : null));
-		// The `cN:` prefix groups a deletion; it is not part of the answer. The
-		// generator strips it and keeps the `==`/`**` delimiters, so the two sides
-		// of a card read alike, and the map has to do the same — handing the text
-		// back whole printed "c1:Danube" on the node every time the fence showed
-		// its own words, which is before a session and after its last rating.
-		// The front never showed it, being blanked over, which is why it took a
-		// node stepping through its groups to make it visible.
-		const back = text.replace(MindMapView.CLOZE_REGEX, (full) => {
-			if (full.startsWith("==")) return colourAnswer(full);
-			return `**${full.slice(2, -2).replace(/^c\d+:/, "")}**`;
-		});
-		return { front, back, isCloze: true };
+		const sides = wholeClozeSides(text);
+		return sides && { ...sides, isCloze: true };
 	}
 
 	/** Strip osmosis-cloze inline marker (and its comment prefix) from a line. */
@@ -1945,36 +1918,29 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 		if (!group || group.querySelector(".osmosis-mindmap-study-rating-fo")) return;
 
 		// Wide enough for the four buttons even under narrow nodes
-		const width = Math.max(node.rect.width, 240);
+		const width = Math.max(node.rect.width, 260);
 		const fo = document.createElementNS(SVG_NS, "foreignObject");
 		fo.classList.add("osmosis-mindmap-study-rating-fo");
 		fo.setAttribute("x", String(node.rect.x + this.getOffsetX() + (node.rect.width - width) / 2));
 		fo.setAttribute("y", String(node.rect.y + node.rect.height + this.getOffsetY() + 6));
 		fo.setAttribute("width", String(width));
-		fo.setAttribute("height", "40");
+		// Tall enough for the panel and the interval row over each label
+		fo.setAttribute("height", "56");
 
-		const bubble = document.createElementNS(XHTML_NS, "div") as HTMLDivElement;
+		// The intervals are those of the card the rating would move first (a node
+		// can carry one card per cloze group). The session's manager is built
+		// here, not on the first rating, so the very first bubble has them too.
+		const pending = this.mindmapStudyPendingRating;
+		const cards = this.mapCards();
+		const previewId = pending === null ? null : previewCardId(cards, cardIdsForMindmapKey(cards, pending), Date.now());
+		this.mindmapStudySessionManager ??= this.plugin.createSessionManager("mindmap");
+		const bubble = renderRatingBar(fo, {
+			cls: "osmosis-mindmap-study-rating",
+			panel: true,
+			intervals: previewId === null ? null : this.mindmapStudySessionManager.previewIntervals(previewId),
+			onRate: (rating) => void this.rateMindmapStudyCard(rating),
+		}).el;
 		bubble.setAttribute("xmlns", XHTML_NS);
-		bubble.className = "osmosis-mindmap-study-rating osmosis-rating";
-
-		const ratings: Array<{ label: string; rating: FSRSRating; cls: string }> = [
-			{ label: "Again", rating: 1, cls: "osmosis-rate-again" },
-			{ label: "Hard", rating: 2, cls: "osmosis-rate-hard" },
-			{ label: "Good", rating: 3, cls: "osmosis-rate-good" },
-			{ label: "Easy", rating: 4, cls: "osmosis-rate-easy" },
-		];
-		for (const { label, rating, cls } of ratings) {
-			const btn = document.createElementNS(XHTML_NS, "button") as HTMLButtonElement;
-			btn.setAttribute("xmlns", XHTML_NS);
-			btn.textContent = label;
-			btn.className = cls;
-			btn.addEventListener("click", (e) => {
-				e.stopPropagation();
-				void this.rateMindmapStudyCard(rating);
-			});
-			bubble.appendChild(btn);
-		}
-		fo.appendChild(bubble);
 		group.appendChild(fo);
 
 		// SVG paints in document order — re-append the group so the bubble
@@ -2054,7 +2020,7 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 			this.handleKeyDown(e);
 		});
 		this.registerDomEvent(container, "pointerdown", this.handlePointerDown);
-		this.registerDomEvent(container, "pointermove", this.handlePointerMove);
+		this.registerDomEvent(container, "pointermove", this.timedGesture(this.handlePointerMove));
 		this.registerDomEvent(container, "pointerup", this.handlePointerUp);
 		this.registerDomEvent(
 			container,
@@ -2066,7 +2032,7 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 			"pointerleave",
 			this.handlePointerLeave,
 		);
-		this.registerDomEvent(container, "wheel", this.handleWheel, {
+		this.registerDomEvent(container, "wheel", this.timedGesture(this.handleWheel), {
 			passive: false,
 		});
 		this.registerDomEvent(container, "click", this.handleClick);
@@ -2166,7 +2132,9 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 			dom: this.nodesGroup?.querySelectorAll(".osmosis-node-group").length ?? 0,
 		}));
 
-		// The header's buttons are shared with Cosmos (`view-header.ts`); `arrangeViewHeader` puts them in order below; Style, Pin and Peek are in the ⋯ menu (`onPaneMenu`).
+		// The header's buttons are shared with Cosmos (`view-header.ts`); `arrangeViewHeader` puts them in order below; Pin and Peek are in the ⋯ menu (`onPaneMenu`).
+		// Style (paintbrush) opens the style sidebar; it stands leftmost.
+		const styleActionEl = this.addAction(STYLE_ACTION.icon, STYLE_ACTION.label, () => void this.plugin.activatePropertiesSidebar());
 		// Reading/editing mode toggle (icon shows the mode you'd switch to)
 		this.readingActionEl = this.addAction("book-open", "Current view: editing\nClick to read", () => {
 			this.toggleReadingMode();
@@ -2190,10 +2158,11 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 		this.mindmapStudyActionEl.addClass("osmosis-study-cap");
 
 		arrangeViewHeader(this, "2d", {
+			style: styleActionEl,
 			"note-view": noteViewActionEl,
 			reading: this.readingActionEl,
 			study: this.mindmapStudyActionEl,
-		}, () => void this.switchTo3D());
+		});
 
 		// Apply the global default mode; persisted per-leaf state (setState)
 		// arrives afterwards and overrides it.
@@ -2210,7 +2179,10 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 			this.app.workspace.on("active-leaf-change", (leaf) => {
 				if (this.isPinned) return;
 				if (leaf?.view instanceof MarkdownView) {
-					void this.loadFile(leaf.view.file);
+					// Following onto a note Cosmos draws (Organic or Planets): hand this leaf to Cosmos.
+					const file = leaf.view.file;
+					if (file && file !== this.currentFile && engineFor(this.plugin.noteLayoutOf(file.path)) === "cosmos") void this.swapToCosmos(file);
+					else void this.loadFile(file);
 				}
 			}),
 		);
@@ -3891,7 +3863,10 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 		// coast still had left is kept for the length of this touch: a flick that
 		// follows inherits it, a tap or a slow drag lets it expire.
 		if (this.activePointers.size === 0) {
-			this.stoppedInertiaOnDown = this.inertiaRafId !== null;
+			// A wheel notch's glide is not a coast: a click straight after a
+			// scroll is still a click.
+			const glideOnly = this.panVelocity.x === 0 && this.panVelocity.y === 0 && this.zoomVelocity === 0 && this.wheelGliding();
+			this.stoppedInertiaOnDown = this.inertiaRafId !== null && !glideOnly;
 			this.carryVelocity = { ...this.panVelocity };
 			this.touchDownTime = performance.now();
 			this.panCommitted = false;
@@ -4183,6 +4158,7 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 		} else {
 			this.viewBox.x -= dx;
 			this.viewBox.y -= dy;
+			this.recordPanSample(e.clientX, e.clientY);
 		}
 
 		this.updateViewBox();
@@ -4274,9 +4250,9 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 		// arrives after pointerup, and `handleClick` needs to know the gesture
 		// panned. The next pointerdown clears it.
 
-		// Fling the pan onward, or spring back if the drag ended past a bound.
-		if (e.pointerType === "touch" && wasPanning) {
-			this.startPanInertia();
+		// Fling the pan onward, or (touch) spring back if the drag ended past a bound.
+		if (wasPanning) {
+			this.startPanInertia(e.pointerType === "touch");
 		}
 		this.panRaw = null;
 		this.carryVelocity = { x: 0, y: 0 };
@@ -4515,8 +4491,11 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 		this.zoomSamples.push({ x: Math.log(this.zoom), y: 0, t });
 	}
 
-	/** Coast a flicked pan — or spring back, if the drag ended past a bound. */
-	private startPanInertia(): void {
+	/**
+	 * Coast a flicked pan — or, `bounded` (touch), spring back if the drag
+	 * ended past a bound. A mouse release with no fling has nothing to do.
+	 */
+	private startPanInertia(bounded: boolean): void {
 		const now = performance.now();
 		this.panVelocity = launchVelocity(
 			estimateVelocity(this.panSamples, now),
@@ -4524,11 +4503,13 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 			now - this.touchDownTime,
 		);
 		this.panSamples = [];
-		this.startInertia();
+		this.coastBounded = bounded;
+		if (bounded || this.panVelocity.x !== 0 || this.panVelocity.y !== 0) this.startInertia();
 	}
 
 	/** Coast a flicked pinch, about the centre the fingers left. */
 	private startZoomInertia(velocity: number): void {
+		this.coastBounded = true;
 		this.zoomVelocity = velocity;
 		this.zoomAnchor = { ...this.pinchCenter };
 		this.zoomSamples = [];
@@ -4548,6 +4529,20 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 		}
 		this.panVelocity = { x: 0, y: 0 };
 		this.zoomVelocity = 0;
+		this.wheelGlide = { x: 0, y: 0, zoom: 0 };
+	}
+
+	private wheelGliding(): boolean {
+		return this.wheelGlide.x !== 0 || this.wheelGlide.y !== 0 || this.wheelGlide.zoom !== 0;
+	}
+
+	/** A pan/zoom handler that the perf readout times, as `gesture` (T142). */
+	private timedGesture<E extends Event>(handler: (e: E) => void): (e: E) => void {
+		return (e) => {
+			const start = this.perf?.start() ?? 0;
+			handler(e);
+			this.perf?.gesture(start);
+		};
 	}
 
 	private stepInertia = (): void => {
@@ -4562,10 +4557,13 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 
 		// Zoom first: it resizes the viewBox, and the pan bounds depend on that.
 		const zooming = this.stepZoomInertia(dt);
+		const gliding = this.stepWheelGlide(dt);
 		const panning = this.stepPanInertia(dt);
 
+		const start = this.perf?.start() ?? 0;
 		this.updateViewBox();
-		if (zooming || panning) {
+		this.perf?.gesture(start);
+		if (zooming || gliding || panning) {
 			this.inertiaRafId = window.requestAnimationFrame(this.stepInertia);
 		}
 	};
@@ -4578,19 +4576,24 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 
 		const step = integrateDecay(this.zoomVelocity, ZOOM_FRICTION, dt);
 		this.zoomVelocity = step.velocity;
-		const newZoom = Math.max(
-			MIN_ZOOM,
-			Math.min(MAX_ZOOM, this.zoom * Math.exp(step.delta)),
-		);
-		if (newZoom === this.zoom) {
+		// About the centre the fingers left behind rather than a live one.
+		if (!this.zoomAbout(this.zoomAnchor.x, this.zoomAnchor.y, step.delta)) {
 			// Pinned against a zoom limit — nothing left to coast into.
 			this.zoomVelocity = 0;
 			return false;
 		}
+		return true;
+	}
 
-		// Same anchored-scale maths as updatePinch, about the centre the fingers
-		// left behind rather than a live one.
-		const svgPoint = this.screenToSvg(this.zoomAnchor.x, this.zoomAnchor.y);
+	/**
+	 * Scale the view by e^`logZoom` about a screen point, within the zoom
+	 * limits; the same anchored-scale maths as updatePinch. False, and nothing
+	 * moved, when the zoom is already pinned at the limit it heads for.
+	 */
+	private zoomAbout(clientX: number, clientY: number, logZoom: number): boolean {
+		const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, this.zoom * Math.exp(logZoom)));
+		if (newZoom === this.zoom) return false;
+		const svgPoint = this.screenToSvg(clientX, clientY);
 		const scale = this.zoom / newZoom;
 		this.viewBox.x = svgPoint.x - (svgPoint.x - this.viewBox.x) * scale;
 		this.viewBox.y = svgPoint.y - (svgPoint.y - this.viewBox.y) * scale;
@@ -4600,8 +4603,35 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 		return true;
 	}
 
+	/** Apply what is left of the wheel's glide at once. */
+	private finishWheelGlide(): void {
+		const glide = this.wheelGlide;
+		if (glide.zoom !== 0) this.zoomAbout(this.zoomAnchor.x, this.zoomAnchor.y, glide.zoom);
+		this.viewBox.x += glide.x / this.zoom;
+		this.viewBox.y += glide.y / this.zoom;
+		this.wheelGlide = { x: 0, y: 0, zoom: 0 };
+	}
+
+	/** One frame of the mouse wheel's glide (T143): its share of the notches still pending. */
+	private stepWheelGlide(dt: number): boolean {
+		const glide = this.wheelGlide;
+		if (glide.zoom !== 0) {
+			const { step, remaining } = wheelGlideStep(glide.zoom, dt, WHEEL_GLIDE_EPSILON_ZOOM);
+			glide.zoom = this.zoomAbout(this.zoomAnchor.x, this.zoomAnchor.y, step) ? remaining : 0;
+		}
+		if (glide.x !== 0 || glide.y !== 0) {
+			const x = wheelGlideStep(glide.x, dt, WHEEL_GLIDE_EPSILON_PX);
+			const y = wheelGlideStep(glide.y, dt, WHEEL_GLIDE_EPSILON_PX);
+			this.viewBox.x += x.step / this.zoom;
+			this.viewBox.y += y.step / this.zoom;
+			glide.x = x.remaining;
+			glide.y = y.remaining;
+		}
+		return this.wheelGliding();
+	}
+
 	private stepPanInertia(dt: number): boolean {
-		const bounds = this.panBounds();
+		const bounds = this.coastBounded ? this.panBounds() : null;
 		const x = this.stepPanAxis(this.viewBox.x, this.panVelocity.x, bounds?.x, dt);
 		const y = this.stepPanAxis(this.viewBox.y, this.panVelocity.y, bounds?.y, dt);
 		this.viewBox.x = x.value;
@@ -4709,29 +4739,51 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 	}
 
 	/**
-	 * Every wheel event zooms around the cursor: a pinch or Ctrl + wheel, a
-	 * touchpad's two-finger scroll and a mouse wheel alike (`wheelLogZoom` sets
-	 * the gain of each). Panning is by drag only, so a scroll never moves the
-	 * map sideways.
+	 * A plain wheel pans the map, both axes at once, and Ctrl or Cmd + wheel (or
+	 * a pinch) zooms around the cursor; `wheelMove` reads which (T143). A mouse
+	 * wheel's notch glides there over a short ease. Everything else, a
+	 * touchpad's events above all, moves the map at once and stops with them:
+	 * no coast of ours follows (`wheelGlides` decides). A wheel event stops any
+	 * coast already running, but adds to a glide.
 	 */
 	private handleWheel = (e: WheelEvent): void => {
 		e.preventDefault();
-		this.stopInertia();
+		this.panVelocity = { x: 0, y: 0 };
+		this.zoomVelocity = 0;
+		this.coastBounded = false;
 
-		const svgPoint = this.screenToSvg(e.clientX, e.clientY);
-		const pinch = e.ctrlKey || e.metaKey;
-		const newZoom = Math.max(
-			MIN_ZOOM,
-			Math.min(MAX_ZOOM, this.zoom * Math.exp(wheelLogZoom(e, pinch))),
-		);
+		const move = wheelMove(e);
+		const source = this.wheelClassifier.classify({
+			deltaX: e.deltaX,
+			deltaY: e.deltaY,
+			deltaMode: e.deltaMode,
+			t: e.timeStamp,
+		});
+		const glides = wheelGlides(e, source);
+		this.perf?.wheelEvent(source, move.kind, Math.hypot(e.deltaX, e.deltaY), e.deltaMode, glides, e.timeStamp);
 
-		const scale = this.zoom / newZoom;
-		this.viewBox.x = svgPoint.x - (svgPoint.x - this.viewBox.x) * scale;
-		this.viewBox.y = svgPoint.y - (svgPoint.y - this.viewBox.y) * scale;
-		this.viewBox.w *= scale;
-		this.viewBox.h *= scale;
-		this.zoom = newZoom;
+		if (glides) {
+			if (move.kind === "zoom") {
+				this.zoomAnchor = { x: e.clientX, y: e.clientY };
+				this.wheelGlide.zoom += move.logZoom;
+			} else {
+				this.wheelGlide.x += move.x;
+				this.wheelGlide.y += move.y;
+			}
+			this.startInertia();
+			return;
+		}
 
+		// A glide still running here is a touchpad's first event, read as a notch
+		// before the classifier knew better: catch up with the fingers now
+		// rather than glide behind them.
+		if (source === "touchpad") this.finishWheelGlide();
+		if (move.kind === "zoom") {
+			this.zoomAbout(e.clientX, e.clientY, move.logZoom);
+		} else {
+			this.viewBox.x += move.x / this.zoom;
+			this.viewBox.y += move.y / this.zoom;
+		}
 		this.updateViewBox();
 	};
 
@@ -4828,6 +4880,13 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 		// mouse drag beginning and ending inside one node would select, fold or
 		// reveal it, and one on the background would clear the selection.
 		if (this.isPanning || this.isDragging || this.panCommitted) return;
+
+		// This press landed on a coasting map to stop it, and that is all it
+		// did, as on touch: it neither selects, folds nor clears the selection.
+		if (this.stoppedInertiaOnDown) {
+			this.stoppedInertiaOnDown = false;
+			return;
+		}
 
 		// Check if clicking a collapse toggle
 		const target = e.target as Element;
@@ -10065,6 +10124,7 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 			const displayContent = this.getNodeDisplayContent(node.source);
 			// Check if this is an osmosis fence that should render as a card
 			const osmosisCard = this.getOsmosisCardContent(node.source);
+			if (osmosisCard) wrapper.classList.add("osmosis-node-flashcard");
 			// Checkbox nodes have state (checked/unchecked) baked into cached HTML,
 			// so skip the cache to always render fresh with the current checked state.
 			const isCheckboxNode = !!node.source.metadata?.checkbox;
@@ -10207,8 +10267,14 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 	 * A cull pass redraws whatever comes back into view, so an uncached node
 	 * re-runs `MarkdownRenderer.render` every time it reappears — and the render
 	 * lands in `renderComponent`, which only unloads on a full render pass.
+	 *
+	 * A code block drawn by a processor (Obsidian's `block-language-*` element:
+	 * an unfinished `osmosis` fence, another plugin's block) is never kept. It
+	 * may fill in after the render resolves, as ours does a frame later, and the
+	 * copy would be blank for good.
 	 */
 	private cacheNodeHtml(cacheKey: string, wrapper: Element): void {
+		if (wrapper.querySelector("[class*='block-language-']")) return;
 		const cacheEntry = document.createElementNS(XHTML_NS, "div") as HTMLDivElement;
 		for (const child of Array.from(wrapper.childNodes)) {
 			cacheEntry.appendChild(child.cloneNode(true));

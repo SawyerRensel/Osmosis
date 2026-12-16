@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { generateExplicitCards } from "./explicit";
+import { CLOZE_BLANK, generateExplicitCards, wholeClozeSides } from "./explicit";
 
 describe("generateExplicitCards", () => {
 	describe("basic unidirectional card", () => {
@@ -1258,5 +1258,29 @@ describe("generateExplicitCards", () => {
 			expect(cards[0]!.front).toBe("What is **bold** and _italic_?");
 			expect(cards[0]!.back).toBe("It's `code` and [links](url).");
 		});
+	});
+});
+
+describe("wholeClozeSides", () => {
+	const B = CLOZE_BLANK;
+
+	it("blanks and fills all three prose forms, dropping group labels", () => {
+		expect(wholeClozeSides("==c1:a== and **c2:b** and :::c3:c:::")).toEqual({
+			front: `${B} and ${B} and ${B}`,
+			back: "==a== and **b** and c",
+		});
+	});
+
+	it("takes only ::: as a deletion inside an inner code fence", () => {
+		const content = ["```html", '<script type=":::module:::">', "a == b && c == d", "```"].join("\n");
+		expect(wholeClozeSides(content)).toEqual({
+			front: ["```html", `<script type="${B}">`, "a == b && c == d", "```"].join("\n"),
+			back: ["```html", '<script type="module">', "a == b && c == d", "```"].join("\n"),
+		});
+	});
+
+	it("is null when nothing is a deletion", () => {
+		expect(wholeClozeSides("plain text")).toBeNull();
+		expect(wholeClozeSides("```js\na == b && c == d\n```")).toBeNull();
 	});
 });

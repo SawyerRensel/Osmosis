@@ -28,6 +28,8 @@
  * place and the rest of the view can keep reasoning in `viewBox` terms.
  */
 
+import type { WheelSource } from "./cosmos/wheel-input";
+
 export interface ViewBox {
 	x: number;
 	y: number;
@@ -219,27 +221,69 @@ export function moveKind(transform: LayerTransform): "translate" | "shrink" | "r
 
 /** Zoom per px of wheel delta for a pinch or Ctrl + wheel (ln of the factor). */
 export const PINCH_ZOOM_GAIN = 0.002;
-/**
- * Zoom per px of plain wheel delta (ln of the factor): about 6% a 100 px mouse
- * notch, and a full two-finger swipe of a touchpad (a thousand or so px of
- * scroll) a little over 2x. Plain deltas are far larger than a pinch's, so the
- * pinch's gain would jump.
- */
-export const WHEEL_ZOOM_GAIN = 0.0006;
-/** The most one plain wheel event may count for, px: a hard flick on a touchpad can deliver hundreds in one event. */
-export const MAX_WHEEL_DELTA_PX = 300;
+
+/** One wheel event, as `wheelMove` reads it. */
+export interface WheelDelta {
+	deltaX: number;
+	deltaY: number;
+	deltaMode: number;
+	ctrlKey: boolean;
+	metaKey: boolean;
+	shiftKey: boolean;
+}
+
+/** What one wheel event does to the 2D map: scroll it by screen px, or zoom it by ln of the factor. */
+export type WheelMove = { kind: "pan"; x: number; y: number } | { kind: "zoom"; logZoom: number };
 
 /**
- * What a wheel event does to the zoom, as ln of the factor (positive zooms
- * in; scrolling up, a negative `deltaY`, zooms in). A pinch (or Ctrl + wheel)
- * has its own finer gain; every other wheel event, a touchpad's two-finger
- * scroll or a mouse wheel, zooms with `WHEEL_ZOOM_GAIN`. Lines and pages are
- * taken as 16 and 100 px, as OrbitControls does.
+ * What a wheel event does to the mind map (T143), the way Obsidian Canvas
+ * reads it:
+ *
+ * - Ctrl or Cmd + wheel zooms around the cursor, and so does a touchpad pinch,
+ *   which Chromium sends as a Ctrl + wheel. Scrolling up (negative `deltaY`)
+ *   zooms in, at `PINCH_ZOOM_GAIN`.
+ * - Anything else scrolls the map by the event's deltas, both axes together,
+ *   so a diagonal swipe pans diagonally. Shift + a mouse wheel scrolls
+ *   sideways; Chromium may already have moved it to `deltaX`, so the axes are
+ *   swapped only when `deltaX` is 0.
+ *
+ * Lines and pages are taken as 16 and 100 px, as OrbitControls does.
  */
-export function wheelLogZoom(e: { deltaY: number; deltaMode: number }, pinch: boolean): number {
-	let delta = e.deltaY;
-	if (e.deltaMode === 1) delta *= 16;
-	else if (e.deltaMode === 2) delta *= 100;
-	if (pinch) return -delta * PINCH_ZOOM_GAIN;
-	return -Math.max(-MAX_WHEEL_DELTA_PX, Math.min(MAX_WHEEL_DELTA_PX, delta)) * WHEEL_ZOOM_GAIN;
+export function wheelMove(e: WheelDelta): WheelMove {
+	const unit = wheelUnitPx(e.deltaMode);
+	const dx = e.deltaX * unit;
+	const dy = e.deltaY * unit;
+	if (e.ctrlKey || e.metaKey) return { kind: "zoom", logZoom: -dy * PINCH_ZOOM_GAIN };
+	if (e.shiftKey && dx === 0) return { kind: "pan", x: dy, y: 0 };
+	return { kind: "pan", x: dx, y: dy };
+}
+
+/** Screen px per unit of a wheel delta: lines and pages are taken as 16 and 100 px. */
+function wheelUnitPx(deltaMode: number): number {
+	return deltaMode === 1 ? 16 : deltaMode === 2 ? 100 : 1;
+}
+
+/**
+ * The smallest wheel event, in screen px, that is eased in rather than applied
+ * at once. A mouse notch is 100 or 120 px, about 53 on Linux, or those over
+ * the display scale (about 27 for Linux at 200%). A touchpad's first event
+ * of a careful move is a few px.
+ */
+export const WHEEL_NOTCH_MIN_PX = 20;
+
+/**
+ * Whether wheel event `e` glides in, as a mouse wheel's notch, rather than
+ * moving the map at once (T143). A touchpad's events never glide: the map
+ * follows the fingers 1:1 and stops where they stop.
+ *
+ * `WheelClassifier` calls a gesture's first event or two a wheel until a
+ * second axis or a fine step shows, so its verdict alone would glide the start
+ * of every touchpad move. A notch is big, though, so a small event moves at
+ * once whatever the classifier says: a careful touchpad move is 1:1 from its
+ * first event, and a small wheel step (macOS's 4 px, a high-resolution
+ * wheel's fraction) is too small for a glide to matter.
+ */
+export function wheelGlides(e: Pick<WheelDelta, "deltaX" | "deltaY" | "deltaMode">, source: WheelSource): boolean {
+	if (source !== "wheel") return false;
+	return Math.hypot(e.deltaX, e.deltaY) * wheelUnitPx(e.deltaMode) >= WHEEL_NOTCH_MIN_PX;
 }

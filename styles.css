@@ -250,13 +250,15 @@ Uses Obsidian CSS variables for theme compatibility.
 	position: static;
 }
 
-.osmosis-node-group-codeblock .osmosis-node-content {
+/* Not a flashcard: its front, divider and back flow one under the other, and
+   in one cell they would draw over each other. */
+.osmosis-node-group-codeblock .osmosis-node-content:where(:not(.osmosis-node-flashcard)) {
 	display: grid;
 	grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 	align-items: center;
 }
 
-.osmosis-node-group-codeblock .osmosis-node-content > * {
+.osmosis-node-group-codeblock .osmosis-node-content:where(:not(.osmosis-node-flashcard)) > * {
 	grid-area: 1 / 1;
 }
 
@@ -267,6 +269,17 @@ Uses Obsidian CSS variables for theme compatibility.
 	align-self: start;
 	justify-self: end;
 	margin: -2px -6px 0 0;
+}
+
+/* Nor does a callout blend (T142). Obsidian gives `.callout` a
+   `mix-blend-mode` (lighten in dark themes, darken in light ones). Chromium
+   can fold a blend into the layer under it only in limited cases, so each one
+   risks a layer of its own, as T89's positioned seeds did, and every blend
+   costs an offscreen pass when the node is drawn. Inside a node the blend has
+   next to nothing to show: Obsidian's own Canvas turns it off for callouts in
+   its nodes the same way. The perf readout's click puts it back, for an A/B. */
+.osmosis-mindmap-container:not(.osmosis-perf-callout-blend) .osmosis-node-content .callout {
+	mix-blend-mode: normal;
 }
 
 /* Code block language label */
@@ -1006,6 +1019,11 @@ hr.osmosis-map-style-divider {
 	border: none;
 	border-top: 1px solid var(--background-modifier-border);
 	margin: 8px 0;
+}
+
+/* Cosmos's Map tab: which note its style sections edit, or the hint with none. */
+.osmosis-cosmos-style-note {
+	padding: 4px 0 8px;
 }
 
 /* ─── Format Tab: Color Swatch Button ────────────────── */
@@ -1839,10 +1857,22 @@ body.is-tablet .osmosis-note-actions {
 	width: var(--osmosis-study-panel-width);
 	max-width: calc(100% - 2 * var(--size-4-2));
 	padding: var(--osmosis-study-panel-padding);
+}
+
+/* The study tab's dark rounded panel, which the rating bar wears on every
+   surface (T136). Where the bar has no panel to sit in (note fence and line
+   cards, the mind map) `renderRatingBar` gives it its own,
+   `.osmosis-rating-panel`. Cosmos's study panel is its container there. */
+.osmosis-study-actions,
+.osmosis-rating-panel {
 	border-radius: var(--radius-m);
 	background: var(--raised-background, var(--background-secondary));
 	backdrop-filter: var(--raised-blur);
 	box-shadow: var(--raised-shadow, var(--shadow-s));
+}
+
+.osmosis-rating-panel {
+	padding: var(--size-4-1);
 }
 
 /* Nothing to press (the waiting and completion screens): no empty panel. */
@@ -1910,11 +1940,11 @@ body.is-phone .osmosis-note-card .osmosis-note-actions button {
 	font-weight: 500;
 }
 
-/* The shared rating row (`.osmosis-rating`, as in note view, the mind
-   map and Cosmos) supplies the buttons' shape, type and colours. The tab
-   adds the panel's height and stacks the interval each would schedule over its
-   label. Two classes, to outrank the shared row's margin; no `display` here,
-   for the reason given on the flip button. */
+/* The shared rating bar (`.osmosis-rating`, src/study/rating-bar.ts)
+   supplies the buttons' shape, type, colours and the interval over each label.
+   The tab and the note's fence cards fill their action row with it, at the
+   panel's height. Two classes, to outrank the shared row's margin; no
+   `display` here, for the reason given on the flip button. */
 .osmosis-study-actions .osmosis-study-rating-bar,
 .osmosis-note-actions .osmosis-study-rating-bar {
 	flex: 1;
@@ -1926,9 +1956,12 @@ body.is-phone .osmosis-study-rating-bar {
 	gap: var(--size-4-2);
 }
 
-.osmosis-study-rating-bar button {
+/* Each button stacks the interval it would schedule over its label. Equal
+   widths where the row has a width to share, and never narrower than its own
+   text where it is sized to its content (Cosmos). */
+.osmosis-rating button {
 	flex: 1 1 0;
-	min-width: 0;
+	min-width: max-content;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
@@ -1938,7 +1971,7 @@ body.is-phone .osmosis-study-rating-bar {
 	transition: filter 0.1s;
 }
 
-.osmosis-study-rating-bar button:hover {
+.osmosis-rating button:hover {
 	filter: brightness(1.1);
 }
 
@@ -2068,7 +2101,7 @@ body.is-phone .osmosis-study-rating-bar {
 	color: var(--interactive-accent);
 }
 
-.osmosis-study-rating-bar button.is-suggested {
+.osmosis-rating button.is-suggested {
 	outline: 2px solid var(--text-normal);
 	outline-offset: -2px;
 }
@@ -2365,7 +2398,9 @@ body.is-phone .osmosis-note-actions {
 }
 
 .osmosis-rating button {
-	padding: 4px 10px;
+	/* Obsidian's one-line button height would cut off the interval row. */
+	height: auto;
+	padding: 4px 6px;
 	border: none;
 	border-radius: 4px;
 	cursor: pointer;
@@ -2490,9 +2525,12 @@ body.is-phone .osmosis-note-actions {
 }
 
 /* Block-level so the bubble always sits on its own line below the card,
-   regardless of how short the revealed line is */
+   regardless of how short the revealed line is. 260px holds the four
+   buttons with their intervals, as under a mind map node. */
 .osmosis-line-rating {
 	display: flex;
+	width: 260px;
+	max-width: 100%;
 	margin: 4px 0;
 	animation: osmosis-fade-in 0.2s;
 }
@@ -2574,15 +2612,16 @@ body.is-phone .osmosis-note-actions {
 	animation: osmosis-fade-in 0.2s;
 }
 
-/* Rating bubble anchored below a just-revealed node. Button colors come
-   from .osmosis-rating (shared with note study). */
+/* Rating bubble anchored below a just-revealed node, centred under it. The
+   bar and its panel are .osmosis-rating's (shared with every study surface). */
 .osmosis-mindmap-study-rating-fo {
 	overflow: visible;
 }
 
 .osmosis-mindmap-study-rating {
-	justify-content: center;
-	margin-top: 0;
+	width: 260px;
+	max-width: 100%;
+	margin: 0 auto;
 	animation: osmosis-fade-in 0.2s;
 	/* The bubble is the one part of the map that is painted while the map is
 	   moving under it: it appears mid-session and then rides along on every
@@ -2602,7 +2641,7 @@ body.is-phone .osmosis-note-actions {
    picture. `left` centres them on the group and clamps them inside the image;
    on an image narrower than the buttons it pins them to the image's left edge
    and lets them run past the right, which the surrounding surface has room for.
-   Button colours come from .osmosis-rating. */
+   The bar and its colours are .osmosis-rating's. */
 .osmosis-occlusion-rating-anchor {
 	--osmosis-anchor-width: 240px;
 	position: absolute;
@@ -2632,17 +2671,11 @@ body.is-phone .osmosis-note-actions {
 	transform: translateY(-100%);
 }
 
+/* The bar brings its own panel (.osmosis-rating-panel) and spans the anchor. */
 .osmosis-occlusion-rating-anchor > .osmosis-rating {
+	width: auto;
 	margin: 0;
-	padding: 4px;
-	border-radius: 6px;
-	background: var(--background-primary);
-	box-shadow: var(--shadow-s);
 	animation: osmosis-fade-in 0.2s;
-}
-
-.osmosis-occlusion-rating-anchor > .osmosis-rating button {
-	flex: 1;
 }
 
 
@@ -5004,71 +5037,17 @@ body.osmosis-hide-navbar .mobile-navbar {
 	color: var(--color-purple);
 }
 
-/* The 2D | 3D pill in the header of the mind map and Cosmos: one capsule
-   (`div.osmosis-view-switch`) holding two `<button>` segments. Obsidian styles
-   every `button:not(.clickable-icon)` (0,1,1) with its own background and
-   `--input-shadow`, which beat a lone class (0,1,0) and drew each segment as a
-   separate rounded button. The segment rules therefore go through
-   `.view-actions .osmosis-view-switch > button` (0,3,1), which also outranks
-   `.is-tablet button:not(.clickable-icon)` padding. */
-.view-actions .osmosis-view-switch {
-	display: inline-flex;
-	align-items: stretch;
-	gap: 0;
-	margin: 0 var(--size-4-1);
-	padding: 2px;
-	border: 1px solid var(--background-modifier-border);
-	border-radius: 999px;
-	background: var(--background-modifier-form-field);
-	overflow: hidden;
-	flex-shrink: 0;
-}
-
-.view-actions .osmosis-view-switch > button.osmosis-view-switch-option {
-	min-width: 0;
-	width: auto;
-	height: auto;
-	margin: 0;
-	padding: 1px var(--size-4-2);
-	border: none;
-	border-radius: 999px;
-	background: transparent;
-	box-shadow: none;
-	color: var(--text-muted);
-	font-size: var(--font-ui-smaller);
-	font-weight: var(--font-semibold);
-	line-height: 1.4;
-	cursor: var(--cursor);
-}
-
-.view-actions .osmosis-view-switch > button.osmosis-view-switch-option:hover {
-	color: var(--text-normal);
-	background: var(--background-modifier-hover);
-}
-
-.view-actions .osmosis-view-switch > button.osmosis-view-switch-option.is-active {
-	color: var(--text-on-accent);
-	background: var(--interactive-accent);
-	cursor: default;
-}
-
-.is-mobile .view-actions .osmosis-view-switch {
-	margin: 0 2px;
-}
-
-.is-mobile .view-actions .osmosis-view-switch > button.osmosis-view-switch-option {
-	padding: 2px var(--size-4-2);
-}
-
 /* The phone header pill's leading end, where our buttons stand (🧠 in a note,
-   📄 in both maps). Measured in headless Chromium against Obsidian's app.css:
+   🖌 in both maps). Measured in headless Chromium against Obsidian's app.css:
    our buttons get exactly Obsidian's box (44 × 44, 2 px gap), but the pill has
    no inline padding, so a wide first icon's ink sits 11-13 px from the rounded
    end while neighbouring icons' ink is 24-26 px apart: it reads as pressed
    against the edge. Obsidian's rows end in the thin ⋮, whose ink is 20 px from
    the far end. 8 px here gives the leading icon that inset (19-21 px). Only
    pills holding our buttons; the boxes and gaps stay Obsidian's. */
-.is-phone .view-header .view-actions:has(> .osmosis-mindmap-action, > .osmosis-view-switch) {
+.is-phone .view-header .view-actions:has(> .osmosis-mindmap-action),
+.is-phone .workspace-leaf-content[data-type="osmosis-mindmap"] .view-header .view-actions,
+.is-phone .workspace-leaf-content[data-type="osmosis-cosmos"] .view-header .view-actions {
 	padding-inline-start: var(--size-4-2);
 }
 

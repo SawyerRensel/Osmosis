@@ -20,13 +20,13 @@ import {
 	type ColorMode,
 	type CosmosOverlays,
 	type LabelMode,
-	type LayoutMode,
 	type OverlayEdgeKind,
 } from "../cosmos/overlays";
-import { flatDepth, flatWeight } from "../cosmos/flatten";
 import { MAX_CORE_LAYERS, type ContinentBalance, type ContinentDirection } from "../cosmos/planets";
 import { SETTINGS_SECTIONS, controlShown, toggleCollapsed, type SettingsControl, type SettingsSectionId } from "../cosmos/settings-sections";
 import { TAPER_STRENGTH_MAX, TAPER_STRENGTH_MIN } from "../cosmos/taper";
+import { cosmosLayout, type NoteLayout } from "../note-layout";
+import { renderLayoutSection } from "./layout-section";
 import { sidebarSetting } from "./sidebar-setting";
 
 const COLOR_MODES: Record<ColorMode, string> = {
@@ -45,12 +45,6 @@ const EDGE_NAMES: Record<OverlayEdgeKind, string> = {
 	tag: "Tags",
 	attachment: "Attachments",
 	unresolved: "Unresolved links",
-};
-
-const LAYOUT_MODES: Record<LayoutMode, string> = {
-	organic: "Organic",
-	flat: "Flat slices",
-	planets: "Planets",
 };
 
 const CONTINENT_DIRECTION_NAMES: Record<ContinentDirection, string> = {
@@ -94,6 +88,12 @@ export interface CosmosSettingsSource {
 	overlays: () => CosmosOverlays;
 	/** Every change goes out whole (the plugin saves it and every open Cosmos shows it). */
 	setOverlays: (overlays: CosmosOverlays) => void;
+	/** The note the Layout section shows and writes: the focus note, or null with none. */
+	layoutNote: () => string | null;
+	/** The focus note's Layout, which the Layout dropdown shows. */
+	layout: () => NoteLayout;
+	/** Save a new Layout for the focus note (`plugin.setNoteLayout`): Mindmap swaps the leaf to the mind map. */
+	setLayout: (layout: NoteLayout) => void;
 	reach: () => GraphReach;
 	setReach: (reach: GraphReach) => void;
 	maxDepth: number;
@@ -116,6 +116,8 @@ export interface CollapseStore {
 export class CosmosSettingsPanel {
 	/** The settings as this panel last showed or sent them. */
 	private current: CosmosOverlays;
+	private layout: NoteLayout;
+	private layoutNote: string | null;
 	private reach: GraphReach;
 	private readonly rows = new Map<SettingsControl, Setting>();
 	private depthSlider: SliderComponent | null = null;
@@ -125,8 +127,12 @@ export class CosmosSettingsPanel {
 		private readonly el: HTMLElement,
 		private readonly source: CosmosSettingsSource,
 		private readonly collapse: CollapseStore,
+		/** Where the Layout section goes, when not with the others (the Map tab puts the note's style sections between). */
+		private readonly layoutEl: HTMLElement = el,
 	) {
 		this.current = source.overlays();
+		this.layout = source.layout();
+		this.layoutNote = source.layoutNote();
 		this.reach = source.reach();
 		this.build();
 	}
@@ -144,8 +150,12 @@ export class CosmosSettingsPanel {
 			this.depthSlider?.setValue(reach.depth);
 			this.backlinksToggle?.setValue(reach.backlinks);
 		}
-		if (overlays === this.current) return;
+		const layout = this.source.layout();
+		const layoutNote = this.source.layoutNote();
+		if (overlays === this.current && layout === this.layout && layoutNote === this.layoutNote) return;
 		this.current = overlays;
+		this.layout = layout;
+		this.layoutNote = layoutNote;
 		this.build();
 	}
 
@@ -157,17 +167,19 @@ export class CosmosSettingsPanel {
 
 	/** Show only the controls the current settings call for. */
 	private showControls(): void {
-		for (const [control, row] of this.rows) row.settingEl.toggle(controlShown(control, this.current));
+		const shown = { ...this.current, layout: cosmosLayout(this.layout) };
+		for (const [control, row] of this.rows) row.settingEl.toggle(controlShown(control, shown));
 	}
 
 	private build(): void {
 		this.el.empty();
+		this.layoutEl.empty();
 		this.rows.clear();
 		this.depthSlider = null;
 		this.backlinksToggle = null;
 		const collapsed = new Set(this.collapse.get());
 		for (const section of SETTINGS_SECTIONS) {
-			const sectionEl = this.el.createDiv({ cls: "osmosis-format-section osmosis-cosmos-settings-section" });
+			const sectionEl = (section.id === "layout" ? this.layoutEl : this.el).createDiv({ cls: "osmosis-format-section osmosis-cosmos-settings-section" });
 			sectionEl.toggleClass("is-collapsed", collapsed.has(section.id));
 			const header = sectionEl.createDiv({ cls: "osmosis-format-section-header" });
 			setIcon(header.createSpan({ cls: "osmosis-chevron-icon" }), "chevron-right");
@@ -178,13 +190,47 @@ export class CosmosSettingsPanel {
 				this.collapse.set(toggleCollapsed(this.collapse.get(), section.id, collapse));
 			});
 			const body = sectionEl.createDiv({ cls: "osmosis-format-section-body" });
-			for (const control of section.controls) this.rows.set(control, this.control(control, body));
+			if (section.id === "layout") this.layoutSection(body, section.controls);
+			else for (const control of section.controls) if (control !== "layout") this.rows.set(control, this.control(control, body));
 		}
 		this.showControls();
 	}
 
+	/**
+	 * Layout & spacing: the shared Layout section (`renderLayoutSection`) for
+	 * the focus note, with this section's other controls under it. With no
+	 * focus note there is no dropdown, only the controls.
+	 */
+	private layoutSection(body: HTMLElement, controls: readonly SettingsControl[]): void {
+		const renderControls = (el: HTMLElement) => {
+			for (const control of controls) if (control !== "layout") this.rows.set(control, this.control(control, el));
+			this.showControls();
+		};
+		const path = this.layoutNote;
+		if (path === null) {
+			renderControls(body);
+			return;
+		}
+		renderLayoutSection(
+			body,
+			{
+				path,
+				layout: this.layout,
+				setLayout: (layout) => {
+					this.layout = layout;
+					this.source.setLayout(layout);
+				},
+			},
+			// Mindmap swaps this leaf to the mind map; until then (or for a Mindmap note opened in Cosmos anyway) Cosmos draws it Organic.
+			(el, layout) => {
+				this.layout = layout;
+				renderControls(el);
+			},
+		);
+	}
+
 	/** One control's row, in `body`. */
-	private control(control: SettingsControl, body: HTMLElement): Setting {
+	private control(control: Exclude<SettingsControl, "layout">, body: HTMLElement): Setting {
 		const overlays = this.current;
 		const row = sidebarSetting(body);
 		if (control.startsWith("edge:")) {
@@ -193,7 +239,7 @@ export class CosmosSettingsPanel {
 				toggle.setValue(overlays.edges[kind]).onChange((value) => this.change({ edges: { ...this.current.edges, [kind]: value } })),
 			);
 		}
-		switch (control as Exclude<SettingsControl, `edge:${string}`>) {
+		switch (control as Exclude<SettingsControl, `edge:${string}` | "layout">) {
 			case "depth":
 				row.setName("Depth").setDesc(depthLabel(this.reach.depth));
 				return row.addSlider((slider) => {
@@ -224,30 +270,6 @@ export class CosmosSettingsPanel {
 						.addOptions(COLOR_MODES)
 						.setValue(overlays.colorBy)
 						.onChange((value) => this.change({ colorBy: value as ColorMode })),
-				);
-			case "layout":
-				return row
-					.setName("Layout")
-					.setDesc("Organic lets forces shape each note, flat slices lay branches out like the mind map, and planets put each note on a globe. Changing it lays everything out again.")
-					.addDropdown((dropdown) =>
-						dropdown
-							.addOptions(LAYOUT_MODES)
-							.setValue(overlays.layout)
-							.onChange((value) => this.change({ layout: value as LayoutMode })),
-					);
-			case "flatten":
-				row.setName("Flatten branches").setDesc(flattenLabel(overlays.flatten));
-				return row.addSlider((slider) =>
-					slider
-						// Continuous: lines at the boundary depth are pulled part-way into their slice.
-						.setLimits(0, 1, 0.01)
-						.setValue(overlays.flatten)
-						// Sent on every step of a drag, so the graph re-settles live (see CosmosScene.reshape).
-						.setInstant(true)
-						.onChange((value) => {
-							row.setDesc(flattenLabel(value));
-							this.change({ flatten: value });
-						}),
 				);
 			case "continentSpacing":
 				return this.spacing(row, "Continent spacing", "continents on a planet", "continentSpacing");
@@ -418,20 +440,6 @@ function depthLabel(depth: number): string {
 
 function travelLabel(speed: number): string {
 	return `×${speed < 1 ? speed.toFixed(2) : speed.toFixed(1)}. How fast the camera flies when you follow a link, fly to a plate, or go to a search result.`;
-}
-
-function flattenLabel(flatten: number): string {
-	const flat = flatDepth(flatten);
-	const ramp = Math.floor(flat) + 1;
-	const weight = flatWeight(ramp, flat);
-	const lead = !Number.isFinite(flat)
-		? "Off: every branch spreads in 3D."
-		: flat <= 1
-			? "Everything under each note's title lies flat."
-			: weight >= 1
-				? `Lines deeper than outline depth ${String(ramp - 1)} lie flat.`
-				: `Lines deeper than outline depth ${String(ramp)} lie flat; lines at depth ${String(ramp)} are pulled ${String(Math.round(weight * 100))}% into their slice.`;
-	return `${lead} A flat branch is drawn as the mind map draws it, in a slice through its note's core. Moving it re-settles the loaded notes as you drag.`;
 }
 
 function coreLayersLabel(layers: number): string {

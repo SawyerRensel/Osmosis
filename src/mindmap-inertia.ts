@@ -1,5 +1,6 @@
 /**
- * Touch inertia maths for the mind map viewport.
+ * Inertia maths for the mind map viewport: touch and mouse flings, and a
+ * mouse wheel notch's glide (T143).
  *
  * Kept out of `MindMapView.ts` so it can be unit-tested: that file imports
  * `obsidian`, which Vitest cannot resolve. Everything here is pure — the view
@@ -9,6 +10,8 @@
  * otherwise, and decay is expressed as a continuous rate so a dropped frame
  * costs the same travel as two on-time ones.
  */
+
+import { easeLook, type LookEaseStep } from "./cosmos/look-ease";
 
 /** A pointer position stamped with the time it was observed. */
 export interface Sample {
@@ -262,4 +265,24 @@ export function springTarget(value: number, range: Range): number {
 	if (value < range.lo) return range.lo;
 	if (value > range.hi) return range.hi;
 	return value;
+}
+
+/**
+ * Time constant of a mouse wheel notch's glide: a notch is not applied at once
+ * but eased in, about 95% of it within three of these. Cosmos's zoom glide
+ * (`WHEEL_EASE_SECONDS`) is the model; a pan wants a quicker one.
+ */
+export const WHEEL_GLIDE_MS = 100;
+/** Below this much of a glide left, in screen px, the pan glide is finished off. */
+export const WHEEL_GLIDE_EPSILON_PX = 0.5;
+/** Below this much of a glide left, in ln(zoom), the zoom glide is finished off. */
+export const WHEEL_GLIDE_EPSILON_ZOOM = 1e-4;
+
+/**
+ * One frame (`dt` ms) of a wheel notch's glide: the share of `pending` to apply
+ * now, and what is left. The steps add up to exactly `pending`, so a glide
+ * smooths a notch without changing how far it goes.
+ */
+export function wheelGlideStep(pending: number, dt: number, epsilon: number): LookEaseStep {
+	return easeLook(pending, dt / 1000, WHEEL_GLIDE_MS / 1000, epsilon);
 }

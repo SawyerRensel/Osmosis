@@ -12,6 +12,7 @@ search.
 
 | Setting | Default | What it does |
 |---------|---------|--------------|
+| **Default layout** | Mindmap | How a note's map is drawn when the note has no [layout](../mind-mapping/cosmos.md#layout) of its own: Mindmap, Organic or Planets |
 | **Branch line style** | Curved | Default geometry of the lines between nodes — curved, straight, angular, or rounded elbow. Per-map [styling](../mind-mapping/styling.md) overrides it |
 | **Max node width** | 230 px | Default width at which node text wraps. A map's own **Max width** overrides it |
 | **Highlight transcluded branches** | Off | Visually distinguish nodes embedded from another file |
@@ -53,7 +54,7 @@ search.
 | Setting | Default | What it does |
 |---------|---------|--------------|
 | **Data location** | Sidecar file | Where a note's study data goes when it has none yet: a [sidecar file](data-storage.md#sidecar-files), or the note's own properties. Notes that already have data keep it where it is, so changing this moves nothing; the [move commands](data-storage.md#moving-data) do |
-| **Sidecar folder** | `Osmosis/Schedule` | Where [sidecar files](data-storage.md#sidecar-files) are kept. Changing it moves the existing files and swaps the folder in **Settings > Files and links > Excluded files** |
+| **Sidecar folder** | `Osmosis/Data` | Where [sidecar files](data-storage.md#sidecar-files) are kept. Changing it moves the existing files and swaps the folder in **Settings > Files and links > Excluded files** |
 
 ## Study Mode
 

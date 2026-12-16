@@ -8,6 +8,9 @@ import {
 	RUBBER_BAND_COEFFICIENT,
 	SAMPLE_WINDOW_MS,
 	STALE_SAMPLE_MS,
+	WHEEL_GLIDE_EPSILON_PX,
+	WHEEL_GLIDE_MS,
+	wheelGlideStep,
 	applyRubberBand,
 	clampRange,
 	estimateVelocity,
@@ -282,5 +285,40 @@ describe("springStep / springTarget", () => {
 
 	it("is inert for a non-positive frame", () => {
 		expect(springStep(-40, 0, 0)).toBe(-40);
+	});
+});
+
+describe("wheelGlideStep", () => {
+	it("eases a notch in over a few frames, and lands exactly on it", () => {
+		let left = 100;
+		let applied = 0;
+		let frames = 0;
+		while (left !== 0) {
+			const { step, remaining } = wheelGlideStep(left, 1000 / 60, WHEEL_GLIDE_EPSILON_PX);
+			applied += step;
+			left = remaining;
+			frames++;
+		}
+		expect(applied).toBeCloseTo(100, 9);
+		// Starts at once, but is not a jump.
+		expect(wheelGlideStep(100, 1000 / 60, WHEEL_GLIDE_EPSILON_PX).step).toBeLessThan(25);
+		// Done within about a second, however it is cut.
+		expect(frames).toBeLessThan(60);
+	});
+
+	it("covers about 95% of a notch within three time constants", () => {
+		let left = 100;
+		for (let t = 0; t < 3 * WHEEL_GLIDE_MS; t += 10) left = wheelGlideStep(left, 10, WHEEL_GLIDE_EPSILON_PX).remaining;
+		expect(left).toBeLessThan(6);
+		expect(left).toBeGreaterThan(4);
+	});
+
+	it("is frame-rate independent", () => {
+		const at = (fps: number) => {
+			let left = 100;
+			for (let i = 0; i < fps / 10; i++) left = wheelGlideStep(left, 1000 / fps, WHEEL_GLIDE_EPSILON_PX).remaining;
+			return left;
+		};
+		expect(at(30)).toBeCloseTo(at(120), 6);
 	});
 });

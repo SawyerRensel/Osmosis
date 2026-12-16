@@ -53,12 +53,15 @@ While you edit a node's text, ++ctrl+arrow++ jumps by words as usual.
 
 | Action | Input |
 |--------|-------|
-| Pan | Drag on empty canvas |
-| Zoom | Scroll wheel or two-finger trackpad scroll (around the cursor), or pinch |
+| Pan | Drag on empty canvas, scroll the mouse wheel, or two-finger scroll on a touchpad (in any direction, diagonals too) |
+| Pan sideways | ++shift++ + mouse wheel |
+| Zoom | ++ctrl++ (++cmd++ on macOS) + scroll, or pinch (around the cursor) |
 | Fit all content | Right-click canvas > "Fit to view" |
 | Center on root | Right-click canvas > "Center on root" |
 
 The map auto-frames all content when the view first opens.
+
+Fling a drag and the map coasts on and slows to a stop, as it does on a touch screen. Click, scroll or touch the map to stop a coast. Each mouse wheel notch glides rather than jumps. A touchpad's two-finger scroll and pinch follow your fingers exactly and stop where they stop, so small, precise moves stay put. Where your system adds its own scroll momentum after you lift your fingers (macOS does), the map follows that. The [Organic and Planets layouts](cosmos.md) keep scroll to zoom.
 
 !!! tip "Pan from anywhere in reading mode"
     In [reading mode](index.md#reading-mode) you can start a pan by dragging *any*where — including on top of a node — instead of hunting for empty canvas. This is what makes one-finger panning practical on a phone, where a tap-drag would otherwise grab a node.

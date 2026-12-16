@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { WheelClassifier } from "./cosmos/wheel-input";
 import {
 	viewBoxFit,
 	viewBoxTransform,
@@ -7,10 +8,11 @@ import {
 	layerTransform,
 	layerTransformCss,
 	moveKind,
-	wheelLogZoom,
-	MAX_WHEEL_DELTA_PX,
-	WHEEL_ZOOM_GAIN,
+	wheelGlides,
+	wheelMove,
 	PINCH_ZOOM_GAIN,
+	WHEEL_NOTCH_MIN_PX,
+	type WheelDelta,
 	type ViewBox,
 	type ViewportBox,
 } from "./mindmap-viewport";
@@ -264,36 +266,93 @@ describe("layerTransformCss", () => {
 	});
 });
 
-describe("wheelLogZoom", () => {
-	const px = (deltaY: number) => ({ deltaY, deltaMode: 0 });
-
-	it("zooms in on scroll up and out on scroll down, equally", () => {
-		expect(wheelLogZoom(px(-100), false)).toBeGreaterThan(0);
-		expect(wheelLogZoom(px(100), false)).toBeLessThan(0);
-		expect(wheelLogZoom(px(-100), false)).toBeCloseTo(-wheelLogZoom(px(100), false), 12);
+describe("wheelMove", () => {
+	const wheel = (over: Partial<WheelDelta>): WheelDelta => ({
+		deltaX: 0,
+		deltaY: 0,
+		deltaMode: 0,
+		ctrlKey: false,
+		metaKey: false,
+		shiftKey: false,
+		...over,
 	});
 
-	it("is proportional to a small touchpad delta, so a slow scroll zooms smoothly", () => {
-		expect(wheelLogZoom(px(-4), false)).toBeCloseTo(4 * WHEEL_ZOOM_GAIN, 12);
-		expect(wheelLogZoom(px(-8), false)).toBeCloseTo(2 * wheelLogZoom(px(-4), false), 12);
+	it("pans by a plain scroll's deltas, both axes at once", () => {
+		expect(wheelMove(wheel({ deltaY: 100 }))).toEqual({ kind: "pan", x: 0, y: 100 });
+		expect(wheelMove(wheel({ deltaX: -12.5, deltaY: 7.25 }))).toEqual({ kind: "pan", x: -12.5, y: 7.25 });
 	});
 
-	it("caps one plain event so a hard flick cannot jump", () => {
-		expect(wheelLogZoom(px(-5000), false)).toBeCloseTo(MAX_WHEEL_DELTA_PX * WHEEL_ZOOM_GAIN, 12);
-		expect(wheelLogZoom(px(5000), false)).toBeCloseTo(-MAX_WHEEL_DELTA_PX * WHEEL_ZOOM_GAIN, 12);
+	it("turns Shift + a vertical wheel sideways", () => {
+		expect(wheelMove(wheel({ deltaY: 100, shiftKey: true }))).toEqual({ kind: "pan", x: 100, y: 0 });
 	});
 
-	it("gives a pinch its own finer gain, uncapped", () => {
-		expect(wheelLogZoom(px(-10), true)).toBeCloseTo(10 * PINCH_ZOOM_GAIN, 12);
-		expect(wheelLogZoom(px(-1000), true)).toBeCloseTo(1000 * PINCH_ZOOM_GAIN, 12);
+	it("leaves Shift alone when Chromium already moved the scroll to deltaX", () => {
+		expect(wheelMove(wheel({ deltaX: 100, shiftKey: true }))).toEqual({ kind: "pan", x: 100, y: 0 });
+		expect(wheelMove(wheel({ deltaX: 4, deltaY: 3, shiftKey: true }))).toEqual({ kind: "pan", x: 4, y: 3 });
+	});
+
+	it("zooms on Ctrl or Cmd + wheel (and a pinch), in on scroll up, at the pinch gain", () => {
+		const up = wheelMove(wheel({ deltaY: -10, ctrlKey: true }));
+		expect(up.kind).toBe("zoom");
+		if (up.kind === "zoom") expect(up.logZoom).toBeCloseTo(10 * PINCH_ZOOM_GAIN, 12);
+		const down = wheelMove(wheel({ deltaY: 10, metaKey: true }));
+		if (down.kind === "zoom") expect(down.logZoom).toBeCloseTo(-10 * PINCH_ZOOM_GAIN, 12);
+		else throw new Error("Cmd + wheel should zoom");
 	});
 
 	it("reads lines and pages as 16 and 100 px", () => {
-		expect(wheelLogZoom({ deltaY: -3, deltaMode: 1 }, false)).toBeCloseTo(wheelLogZoom(px(-48), false), 12);
-		expect(wheelLogZoom({ deltaY: -1, deltaMode: 2 }, false)).toBeCloseTo(wheelLogZoom(px(-100), false), 12);
+		expect(wheelMove(wheel({ deltaY: 3, deltaMode: 1 }))).toEqual({ kind: "pan", x: 0, y: 48 });
+		expect(wheelMove(wheel({ deltaX: -1, deltaMode: 2 }))).toEqual({ kind: "pan", x: -100, y: 0 });
+	});
+});
+
+describe("wheelGlides", () => {
+	const vertical = (deltaY: number, deltaMode = 0) => ({ deltaX: 0, deltaY, deltaMode });
+
+	it("glides a mouse wheel notch, at any common size or display scale", () => {
+		for (const notch of [100, -120, 53.333333, 53.333333 / 2, 67]) {
+			expect(wheelGlides(vertical(notch), "wheel")).toBe(true);
+		}
+		expect(wheelGlides({ deltaX: 100, deltaY: 0, deltaMode: 0 }, "wheel")).toBe(true);
 	});
 
-	it("does nothing for a horizontal-only swipe", () => {
-		expect(Math.abs(wheelLogZoom(px(0), false))).toBe(0);
+	it("reads lines and pages in px, so a line-mode notch glides", () => {
+		expect(wheelGlides(vertical(3, 1), "wheel")).toBe(true);
+		expect(wheelGlides(vertical(1, 2), "wheel")).toBe(true);
+	});
+
+	it("moves a small event at once, even while the classifier still says wheel", () => {
+		// A careful touchpad move's first event, macOS's 4 px step, a high-resolution wheel's fraction.
+		for (const small of [4.8, 1.9, 4.000244140625, 12.5, WHEEL_NOTCH_MIN_PX - 0.01]) {
+			expect(wheelGlides(vertical(small), "wheel")).toBe(false);
+		}
+	});
+
+	it("never glides a touchpad event, however big", () => {
+		expect(wheelGlides(vertical(120), "touchpad")).toBe(false);
+		expect(wheelGlides({ deltaX: 40, deltaY: 30, deltaMode: 0 }, "touchpad")).toBe(false);
+	});
+
+	/** Feed vertical `deltas`, `every` ms apart, through a fresh classifier; which ones glide. */
+	const glides = (deltas: number[], every: number): boolean[] => {
+		const classifier = new WheelClassifier();
+		return deltas.map((deltaY, i) => {
+			const e = vertical(deltaY);
+			return wheelGlides(e, classifier.classify({ ...e, t: 1000 + i * every }));
+		});
+	};
+
+	it("keeps careful touchpad moves 1:1 from their first event (Sawyer's Linux readings)", () => {
+		expect(glides([4.8], 16)).toEqual([false]);
+		expect(glides([1.9, 3.9, 15.2, 13.1, 12.9, 15.3], 16)).toEqual(Array(6).fill(false));
+	});
+
+	it("lets only a fast swipe's first event read as a notch; the classifier settles on the next", () => {
+		expect(glides([23.4, 50.2, 49.8, 44.1, 37.3], 14)).toEqual([true, false, false, false, false]);
+	});
+
+	it("still glides every notch of a mouse wheel, slow or spun", () => {
+		expect(glides([100, 100, 200, 100], 40)).toEqual(Array(4).fill(true));
+		expect(glides([53.333333, 53.333333, 106.666667], 300)).toEqual(Array(3).fill(true));
 	});
 });
