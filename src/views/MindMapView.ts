@@ -101,8 +101,7 @@ import {
 import { EditorSelection } from "@codemirror/state";
 /* eslint-disable-next-line import/no-extraneous-dependencies -- Same as above: @codemirror/view is provided by Obsidian, never bundled. */
 import { EditorView } from "@codemirror/view";
-import { CLOZE_BLANK, splitFenceHeader } from "../card-gen/explicit";
-import { colourAnswer, colourBlank, parseHighlightToken } from "../card-gen/cloze-colour";
+import { CLOZE_BLANK, splitFenceHeader, wholeClozeSides } from "../card-gen/explicit";
 import { fenceDiagrams, fenceId } from "../card-gen/occlusion";
 import { lineCardId } from "../card-gen/line-cards";
 import {
@@ -630,9 +629,12 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 				plugins: { plugins: Record<string, OsmosisPlugin> };
 			}
 		).plugins.plugins["osmosis"] as OsmosisPlugin;
+		// Its own cache, never the map's: expanding a map splices embedded nodes
+		// into its cached tree, and an embed of that note read from there would
+		// take them for the note's own (and edits would write to the wrong file).
 		this.transclusionResolver = new TransclusionResolver(
 			this.app,
-			this.cache,
+			new ParseCache(),
 		);
 		this.edits = new EditPipeline(
 			this.app,
@@ -1047,9 +1049,6 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 		};
 	}
 
-	/** Match ==term== or **term** cloze deletions. A colour emoji opening a `==` one is part of its body (`cloze-colour.ts`). */
-	private static readonly CLOZE_REGEX = /==([^=]+)==|\*\*([^*]+)\*\*/g;
-
 	/**
 	 * If `content` is an ```osmosis fence with cloze deletions (no *** separator),
 	 * return { front, back } with all clozes blanked in front.
@@ -1060,23 +1059,8 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 		const text = contentLines.join("\n").trim();
 		if (!text) return null;
 
-		const clozeMatches = [...text.matchAll(MindMapView.CLOZE_REGEX)];
-		if (clozeMatches.length === 0) return null;
-
-		const front = text.replace(MindMapView.CLOZE_REGEX, (full) =>
-			colourBlank(CLOZE_BLANK, full.startsWith("==") ? parseHighlightToken(full).colour : null));
-		// The `cN:` prefix groups a deletion; it is not part of the answer. The
-		// generator strips it and keeps the `==`/`**` delimiters, so the two sides
-		// of a card read alike, and the map has to do the same — handing the text
-		// back whole printed "c1:Danube" on the node every time the fence showed
-		// its own words, which is before a session and after its last rating.
-		// The front never showed it, being blanked over, which is why it took a
-		// node stepping through its groups to make it visible.
-		const back = text.replace(MindMapView.CLOZE_REGEX, (full) => {
-			if (full.startsWith("==")) return colourAnswer(full);
-			return `**${full.slice(2, -2).replace(/^c\d+:/, "")}**`;
-		});
-		return { front, back, isCloze: true };
+		const sides = wholeClozeSides(text);
+		return sides && { ...sides, isCloze: true };
 	}
 
 	/** Strip osmosis-cloze inline marker (and its comment prefix) from a line. */
@@ -10140,6 +10124,7 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 			const displayContent = this.getNodeDisplayContent(node.source);
 			// Check if this is an osmosis fence that should render as a card
 			const osmosisCard = this.getOsmosisCardContent(node.source);
+			if (osmosisCard) wrapper.classList.add("osmosis-node-flashcard");
 			// Checkbox nodes have state (checked/unchecked) baked into cached HTML,
 			// so skip the cache to always render fresh with the current checked state.
 			const isCheckboxNode = !!node.source.metadata?.checkbox;
@@ -10282,8 +10267,14 @@ export class MindMapView extends ItemView implements NodeStyleHost, NavbarHost {
 	 * A cull pass redraws whatever comes back into view, so an uncached node
 	 * re-runs `MarkdownRenderer.render` every time it reappears — and the render
 	 * lands in `renderComponent`, which only unloads on a full render pass.
+	 *
+	 * A code block drawn by a processor (Obsidian's `block-language-*` element:
+	 * an unfinished `osmosis` fence, another plugin's block) is never kept. It
+	 * may fill in after the render resolves, as ours does a frame later, and the
+	 * copy would be blank for good.
 	 */
 	private cacheNodeHtml(cacheKey: string, wrapper: Element): void {
+		if (wrapper.querySelector("[class*='block-language-']")) return;
 		const cacheEntry = document.createElementNS(XHTML_NS, "div") as HTMLDivElement;
 		for (const child of Array.from(wrapper.childNodes)) {
 			cacheEntry.appendChild(child.cloneNode(true));

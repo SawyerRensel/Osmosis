@@ -250,13 +250,15 @@ Uses Obsidian CSS variables for theme compatibility.
 	position: static;
 }
 
-.osmosis-node-group-codeblock .osmosis-node-content {
+/* Not a flashcard: its front, divider and back flow one under the other, and
+   in one cell they would draw over each other. */
+.osmosis-node-group-codeblock .osmosis-node-content:where(:not(.osmosis-node-flashcard)) {
 	display: grid;
 	grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 	align-items: center;
 }
 
-.osmosis-node-group-codeblock .osmosis-node-content > * {
+.osmosis-node-group-codeblock .osmosis-node-content:where(:not(.osmosis-node-flashcard)) > * {
 	grid-area: 1 / 1;
 }
 

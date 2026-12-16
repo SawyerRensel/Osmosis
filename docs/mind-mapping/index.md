@@ -77,6 +77,8 @@ Embed another note's content as a sub-branch using standard Obsidian syntax:
 - ![[detailed-notes]]
 ```
 
+Embed part of a note with a heading (`![[detailed-notes#Methods]]`) or a block ID (`![[detailed-notes#^abc123]]`): only that section or block joins the map.
+
 The embedded note's heading and list structure appears as a collapsible sub-branch, loaded expanded by default. Turn off **Expand transclusions** in the plugin settings to lazy-load them instead — collapsed until first expanded. Editing a transcluded node writes changes to the source file.
 
 ![An embedded note rendered as a sub-branch of the host map](../assets/media/osmosis_note_view_mindmap_view_split_transclusion.png)

@@ -572,6 +572,36 @@ function renderClozeCard(
 }
 
 /**
+ * A cloze fence's content with every deletion blanked (front) and filled in
+ * (back), or null when it holds none. The Mind Map draws a fence whole like
+ * this outside study. The same deletions count as in {@link renderClozeCard}:
+ * inside an inner code fence only `:::…:::` is one, as `==` and `**` are code.
+ */
+export function wholeClozeSides(content: string): { front: string; back: string } | null {
+	const lines = content.split("\n");
+	const innerFence = findInnerCodeFence(lines);
+	let found = false;
+	const blank = (full: string): string => {
+		found = true;
+		return full.startsWith("==") ? colourBlank(CLOZE_BLANK, parseHighlightToken(full).colour) : CLOZE_BLANK;
+	};
+	const fill = (full: string): string => {
+		if (full.startsWith("==")) return colourAnswer(full);
+		if (full.startsWith(":::")) return full.slice(3, -3).replace(/^c\d+:/, "");
+		return `**${full.slice(2, -2).replace(/^c\d+:/, "")}**`;
+	};
+	const front: string[] = [];
+	const back: string[] = [];
+	lines.forEach((line, i) => {
+		const inCode = innerFence !== null && i > innerFence.start && i < innerFence.end;
+		const regex = inCode ? INLINE_MARKER_REGEX : PROSE_CLOZE_REGEX;
+		front.push(line.replace(regex, blank));
+		back.push(line.replace(regex, fill));
+	});
+	return found ? { front: front.join("\n"), back: back.join("\n") } : null;
+}
+
+/**
  * Split a fence's header from its content, reading the two header facts
  * reading view needs: whether the card is excluded, and whether it declares
  * image occlusion.

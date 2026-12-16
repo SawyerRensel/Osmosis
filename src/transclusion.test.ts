@@ -664,6 +664,84 @@ describe("TransclusionResolver", () => {
 			expect(backToA!.children.length).toBe(0); // Not expanded
 		});
 
+		describe("heading and block embeds", () => {
+			const LIB = [
+				"# Lib",
+				"intro",
+				"",
+				"## Arrays",
+				"- push",
+				"  - returns length",
+				"- pop ^pop-id",
+				"",
+				"### Examples",
+				"- array example",
+				"",
+				"## Maps: basics",
+				"- get",
+				"",
+				"### Examples",
+				"- map example",
+				"",
+				"## Sets ^sets-id",
+				"- add",
+			].join("\n");
+			const outline = (nodes: OsmosisNode[]): unknown[] =>
+				nodes.map((n) => (n.children.length > 0 ? [n.content, outline(n.children)] : n.content));
+			const expand = async (target: string, files: Record<string, string> = {}): Promise<OsmosisNode[]> => {
+				const contents: Record<string, string> = { "lib.md": LIB, ...files };
+				const fileMap = Object.fromEntries(Object.keys(contents).map((path) => [path.replace(".md", ""), { path }]));
+				const tree = makeTree([makeNode({ type: "transclusion", content: target, range: { start: 40, end: 60 } })]);
+				await new TransclusionResolver(mockApp(fileMap, contents), cache).expandTree(tree);
+				return tree.root.children;
+			};
+
+			it("embeds only the heading's section", async () => {
+				const nodes = await expand("lib#Arrays");
+				expect(outline(nodes)).toEqual([
+					["Arrays", [["push", ["returns length"]], "pop", ["Examples", ["array example"]]]],
+				]);
+				expect(nodes[0]!.sourceFile).toBe("lib.md");
+				expect(nodes[0]!.embedHostRange).toEqual({ start: 40, end: 60 });
+				// Edits write by range, so it must still index the source note.
+				expect(LIB.slice(nodes[0]!.range.start, nodes[0]!.range.end)).toBe("## Arrays");
+			});
+
+			it("embeds only the block", async () => {
+				expect(outline(await expand("lib#^pop-id"))).toEqual(["pop"]);
+			});
+
+			it("matches headings as Obsidian writes them into links", async () => {
+				expect(outline(await expand("lib#Maps basics|alias"))).toEqual([["Maps: basics", ["get", ["Examples", ["map example"]]]]]);
+				expect(outline(await expand("lib#maps%20basics"))).toEqual([["Maps: basics", ["get", ["Examples", ["map example"]]]]]);
+				expect(outline(await expand("lib#Sets sets-id"))).toEqual([["Sets", ["add"]]]);
+			});
+
+			it("follows a heading path", async () => {
+				expect(outline(await expand("lib#Maps basics#Examples"))).toEqual([["Examples", ["map example"]]]);
+			});
+
+			it("keeps the embed as one unresolved node when the section is missing", async () => {
+				const [node] = await expand("lib#Nope");
+				expect(node!.type).toBe("transclusion");
+				expect(node!.metadata?.resolved).toBe(false);
+			});
+
+			it("expands a section that embeds another section of the same note", async () => {
+				const nodes = await expand("two#One", { "two.md": "# One\n- ![[two#Two]]\n\n# Two\n- end" });
+				expect(outline(nodes)).toEqual([["One", [["Two", ["end"]]]]]);
+			});
+
+			it("stops at a section that embeds itself, directly or through another note", async () => {
+				const self = await expand("loop#One", { "loop.md": "# One\n![[loop#One]]" });
+				expect(self[0]!.children[0]!.metadata?.cyclic).toBe(true);
+
+				const ring = await expand("p#One", { "p.md": "# One\n![[q#Two]]", "q.md": "# Two\n![[p#One]]" });
+				expect(ring[0]!.children[0]!.content).toBe("Two");
+				expect(ring[0]!.children[0]!.children[0]!.metadata?.cyclic).toBe(true);
+			});
+		});
+
 		it("does not expand unresolved transclusions", async () => {
 			const app = mockApp({}, {});
 			const resolver = new TransclusionResolver(app, cache);
