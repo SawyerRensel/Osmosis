@@ -12,7 +12,7 @@ related:
   - "[[Map views - Layout dropdown in the style sidebar]]"
   - "[[Cosmos - Remove Flat slices layout]]"
   - "[[3D Graph Phase 8 - 2D-3D toggle]]"
-status: In-Review
+status: Done
 batch: 18
 priority:
 progress:
@@ -20,8 +20,8 @@ date_created: 2026-11-28T03:39:06.000Z
 date_modified: 2026-11-28T03:39:06.000Z
 date_start_scheduled: 2026-11-28T04:09:04.000Z
 date_start_actual: 2026-11-28T04:09:04.000Z
-date_end_scheduled:
-date_end_actual:
+date_end_scheduled: 2026-12-16T03:01:11Z
+date_end_actual: 2026-12-16T03:01:11Z
 all_day: false
 repeat_frequency:
 repeat_interval:
@@ -37,7 +37,7 @@ children:
 blocked_by:
 cover:
 color:
-pull_request:
+pull_request: https://github.com/SawyerRensel/Osmosis/pull/56
 ---
 # Map views - Layout per note replaces 2D/3D (T138)
 
@@ -81,7 +81,13 @@ Today "2D or 3D" is a per-device toggle, and the Cosmos layout is a per-vault se
 4. Set Default layout = Organic: a note with no layout of its own now opens in Organic.
 5. Cosmos with Follow on: click into a Mindmap note in another pane. The Cosmos tab becomes the mind map.
 
-## Batch implementation notes (awaiting manual test)
+## What was implemented
+
+**Where it shipped:** [PR #56](https://github.com/SawyerRensel/Osmosis/pull/56) (batch 18) into `release/0.0.6`, from `batch/18-one-map-layouts`. Main commits b073cb8. Manual test: Sawyer confirmed it at land.
+
+The cause, fix, decisions, surface map and fixtures are in *Implementation notes* below.
+
+## Implementation notes
 
 Code commit: `b073cb8` on `batch/18-one-map-layouts`. The whole ticket is done; nothing was left as a slice.
 

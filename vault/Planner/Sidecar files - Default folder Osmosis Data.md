@@ -9,7 +9,7 @@ context:
 people:
 location:
 related:
-status: In-Review
+status: Done
 batch: 18
 priority:
 progress:
@@ -17,8 +17,8 @@ date_created: 2026-11-28T03:39:06.000Z
 date_modified: 2026-11-28T03:39:06.000Z
 date_start_scheduled: 2026-11-28T03:30:00.000Z
 date_start_actual: 2026-11-28T03:30:00.000Z
-date_end_scheduled:
-date_end_actual:
+date_end_scheduled: 2026-12-16T03:01:11Z
+date_end_actual: 2026-12-16T03:01:11Z
 all_day: false
 repeat_frequency:
 repeat_interval:
@@ -34,7 +34,7 @@ children:
 blocked_by:
 cover:
 color:
-pull_request:
+pull_request: https://github.com/SawyerRensel/Osmosis/pull/56
 ---
 # Sidecar files - Default folder Osmosis/Data (T134)
 
@@ -67,7 +67,13 @@ Sidecar files hold a note's styles as well as its schedules, so the default fold
 3. Open a note with sidecar styles (for example one in `vault/tests/graph3d/`) in the mind map: its styles still apply.
 4. Set the folder to `Sidecars`, reload: nothing moves back.
 
-## Batch implementation notes (awaiting manual test)
+## What was implemented
+
+**Where it shipped:** [PR #56](https://github.com/SawyerRensel/Osmosis/pull/56) (batch 18) into `release/0.0.6`, from `batch/18-one-map-layouts`. Main commits 5b60970. Manual test: Sawyer confirmed it at land.
+
+The cause, fix, decisions, surface map and fixtures are in *Implementation notes* below.
+
+## Implementation notes
 
 **Approach.** `DEFAULT_SETTINGS.sidecarFolder` now reads `DEFAULT_SIDECAR_FOLDER` (`Osmosis/Data`, exported from `src/store/sidecar.ts`). The pure decision `migratedSidecarFolder(saved)` returns `Osmosis/Data` only for the exact string `Osmosis/Schedule`, else null. `main.ts` `migrateSidecarFolderDefault()` runs it in the `onLayoutReady` startup callback.
 

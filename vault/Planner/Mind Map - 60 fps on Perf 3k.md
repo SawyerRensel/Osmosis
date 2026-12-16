@@ -11,7 +11,7 @@ location:
 related:
   - "[[Cosmos - 60 fps on Perf 3k]]"
   - "[[Perf - Full frame timing readout in 3D and 2D]]"
-status: In-Review
+status: Done
 batch: 18
 priority:
 progress:
@@ -19,8 +19,8 @@ date_created: 2026-11-28T03:39:06.000Z
 date_modified: 2026-11-28T03:39:06.000Z
 date_start_scheduled: 2026-11-28T09:17:11.000Z
 date_start_actual: 2026-11-28T09:17:11.000Z
-date_end_scheduled:
-date_end_actual:
+date_end_scheduled: 2026-12-16T03:01:11Z
+date_end_actual: 2026-12-16T03:01:11Z
 all_day: false
 repeat_frequency:
 repeat_interval:
@@ -36,7 +36,7 @@ children:
 blocked_by:
 cover:
 color:
-pull_request:
+pull_request: https://github.com/SawyerRensel/Osmosis/pull/56
 ---
 # Mind Map - 60 fps on Perf 3k (T142)
 
@@ -70,7 +70,15 @@ pull_request:
 2. Pan steadily for 5 s, zoom in and out for 5 s, then fling-pan. Read fps, frame avg / worst, and the rows the worker names.
 3. Check that the text is crisp at rest and while moving, and that code blocks and images render.
 
-## Batch implementation notes (awaiting manual test)
+## What was implemented
+
+**Where it shipped:** [PR #56](https://github.com/SawyerRensel/Osmosis/pull/56) (batch 18) into `release/0.0.6`, from `batch/18-one-map-layouts`. Main commits be19262, efff929. Manual test: Sawyer confirmed it at land.
+
+No readout of the retest was recorded, and no usable frame rate exists for Perf 3k in the mind map (its trace had paint instrumentation on). On Sawyer's own large note, a trace of 2026-12-15 put the map's own work at 5.1 ms a frame p50 and 9.7 p95 while panning; the dropped frames there came from Obsidian Sync. Sawyer deferred further speed work.
+
+The cause, fix, decisions, surface map and fixtures are in *Implementation notes* below.
+
+## Implementation notes
 
 Code commit `be19262` on `batch/18-one-map-layouts`. **This round is mostly diagnosis, as T141 was.** The sandbox has no GPU and no Obsidian, so no frame was measured. Each finding is labelled **measured** (Sawyer's earlier gauge numbers and traces, or a count on this machine) or **read from code**.
 

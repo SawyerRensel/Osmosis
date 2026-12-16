@@ -12,7 +12,7 @@ related:
   - "[[Mind map and Cosmos - Trackpad scroll zooms]]"
   - "[[Add inertia for pinch-zoom gesture on Mind Map view]]"
   - "[[Mind Map - 60 fps on Perf 3k]]"
-status: In-Review
+status: Done
 batch: 18
 priority:
 progress:
@@ -20,8 +20,8 @@ date_created: 2026-12-02T21:24:46.000Z
 date_modified: 2026-12-02T21:57:58.000Z
 date_start_scheduled: 2026-12-02T21:25:37.000Z
 date_start_actual: 2026-12-02T21:25:37.000Z
-date_end_scheduled:
-date_end_actual:
+date_end_scheduled: 2026-12-16T03:01:11Z
+date_end_actual: 2026-12-16T03:01:11Z
 all_day: false
 repeat_frequency:
 repeat_interval:
@@ -37,7 +37,7 @@ children:
 blocked_by:
 cover:
 color:
-pull_request:
+pull_request: https://github.com/SawyerRensel/Osmosis/pull/56
 ---
 # Mind Map - Scroll pans with momentum (T143)
 
@@ -94,7 +94,15 @@ In any mind map (Perf 3k for the perf check):
 5. Switch the note to Organic or Planets: scroll still zooms there.
 6. Perf 3k: the perf readout during a coast is no worse than during a drag pan.
 
-## Batch implementation notes (awaiting manual test)
+## What was implemented
+
+**Where it shipped:** [PR #56](https://github.com/SawyerRensel/Osmosis/pull/56) (batch 18) into `release/0.0.6`, from `batch/18-one-map-layouts`. Main commits 86bb6a4, fix round 1 4f6bc50. Manual test: failed round 1 (the touchpad coasted with fingers still down); Sawyer confirmed the fix at land.
+
+The touchpad coast was dropped in round 1: touchpad pan and zoom are 1:1.
+
+The cause, fix, decisions, surface map and fixtures are in *Implementation notes* below and the *Test round 1 fix* section.
+
+## Implementation notes
 Code commits on `batch/18-one-map-layouts`: `86bb6a4` (first build), `4f6bc50` (test round 1 fix: touchpad 1:1, no coast). The round 1 section below supersedes the first build's touchpad coast wherever the two disagree.
 
 ### Approach

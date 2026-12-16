@@ -10,7 +10,7 @@ people:
 location:
 related:
   - "[[Map views - Layout per note replaces 2D-3D]]"
-status: In-Review
+status: Done
 batch: 18
 priority:
 progress:
@@ -18,8 +18,8 @@ date_created: 2026-11-28T03:39:06.000Z
 date_modified: 2026-11-28T03:39:06.000Z
 date_start_scheduled: 2026-11-28T03:40:00.000Z
 date_start_actual: 2026-11-28T03:40:00.000Z
-date_end_scheduled:
-date_end_actual:
+date_end_scheduled: 2026-12-16T03:01:11Z
+date_end_actual: 2026-12-16T03:01:11Z
 all_day: false
 repeat_frequency:
 repeat_interval:
@@ -35,7 +35,7 @@ children:
 blocked_by:
 cover:
 color:
-pull_request:
+pull_request: https://github.com/SawyerRensel/Osmosis/pull/56
 ---
 # Map views - Style button in the header (T135)
 
@@ -66,7 +66,13 @@ pull_request:
 1. Open any note in the mind map: the paintbrush is leftmost, left of Note view. Click it: the style sidebar opens. The ⋯ menu has no Style.
 2. Switch to Cosmos: the same.
 
-## Batch implementation notes (awaiting manual test)
+## What was implemented
+
+**Where it shipped:** [PR #56](https://github.com/SawyerRensel/Osmosis/pull/56) (batch 18) into `release/0.0.6`, from `batch/18-one-map-layouts`. Main commits 80e7811. Manual test: Sawyer confirmed it at land.
+
+The cause, fix, decisions, surface map and fixtures are in *Implementation notes* below.
+
+## Implementation notes
 
 **Approach.** `HeaderItem` gained `"style"`, placed first in `SHARED_HEADER`; both views make the button with `addAction(STYLE_ACTION.icon, STYLE_ACTION.label, ...)` and pass it to `arrangeViewHeader` under the `style` key. `STYLE_ACTION` (`paintbrush`, `Style`) is exported from `view-header.ts` so both views share one icon and label. The `style` entry is gone from `PANE_MENU` (both lists) and from `PaneMenuId`; the `style:` handlers are gone from both `onPaneMenu` calls.
 

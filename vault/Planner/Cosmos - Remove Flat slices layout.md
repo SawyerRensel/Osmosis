@@ -11,7 +11,7 @@ location:
 related:
   - "[[Map views - Layout per note replaces 2D-3D]]"
   - "[[3D Graph - Flatten branches]]"
-status: In-Review
+status: Done
 batch: 18
 priority:
 progress:
@@ -19,8 +19,8 @@ date_created: 2026-11-28T03:39:06.000Z
 date_modified: 2026-11-28T03:39:06.000Z
 date_start_scheduled: 2026-11-28T04:01:31.000Z
 date_start_actual: 2026-11-28T04:01:31.000Z
-date_end_scheduled:
-date_end_actual:
+date_end_scheduled: 2026-12-16T03:01:11Z
+date_end_actual: 2026-12-16T03:01:11Z
 all_day: false
 repeat_frequency:
 repeat_interval:
@@ -36,7 +36,7 @@ children:
 blocked_by:
 cover:
 color:
-pull_request:
+pull_request: https://github.com/SawyerRensel/Osmosis/pull/56
 ---
 # Cosmos - Remove Flat slices layout (T137)
 
@@ -76,7 +76,13 @@ The Mindmap layout (T138) takes Flat's place. The Cosmos layouts become Organic 
 2. If the vault was on Flat, it now shows Organic.
 3. Switch to Planets and back: both look as before.
 
-## Batch implementation notes (awaiting manual test)
+## What was implemented
+
+**Where it shipped:** [PR #56](https://github.com/SawyerRensel/Osmosis/pull/56) (batch 18) into `release/0.0.6`, from `batch/18-one-map-layouts`. Main commits 159bc7e. Manual test: Sawyer confirmed it at land.
+
+The cause, fix, decisions, surface map and fixtures are in *Implementation notes* below.
+
+## Implementation notes
 
 Code commit: 159bc7e (`feat(T137)`), on `batch/18-one-map-layouts`.
 

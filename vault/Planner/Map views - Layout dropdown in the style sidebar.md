@@ -11,7 +11,7 @@ location:
 related:
   - "[[Map views - Layout per note replaces 2D-3D]]"
   - "[[Cosmos - Map tab]]"
-status: In-Review
+status: Done
 batch: 18
 priority:
 progress:
@@ -19,8 +19,8 @@ date_created: 2026-11-28T03:39:06.000Z
 date_modified: 2026-11-28T03:39:06.000Z
 date_start_scheduled: 2026-11-28T08:50:47.000Z
 date_start_actual: 2026-11-28T08:50:47.000Z
-date_end_scheduled:
-date_end_actual:
+date_end_scheduled: 2026-12-16T03:01:11Z
+date_end_actual: 2026-12-16T03:01:11Z
 all_day: false
 repeat_frequency:
 repeat_interval:
@@ -36,7 +36,7 @@ children:
 blocked_by:
 cover:
 color:
-pull_request:
+pull_request: https://github.com/SawyerRensel/Osmosis/pull/56
 ---
 # Map views - Layout dropdown in the style sidebar (T139)
 
@@ -68,7 +68,15 @@ Follows T138 ([[Map views - Layout per note replaces 2D-3D]]). Read T138's *What
 2. Pick Organic: the tab becomes Cosmos, the sidebar now shows Cosmos's tabs, and its layout dropdown reads Organic with the Cosmos spacing sliders.
 3. Pick Planets, then Mindmap: each one applies, and the note keeps it after a reload.
 
-## Batch implementation notes (awaiting manual test)
+## What was implemented
+
+**Where it shipped:** [PR #56](https://github.com/SawyerRensel/Osmosis/pull/56) (batch 18) into `release/0.0.6`, from `batch/18-one-map-layouts`. Main commits f266b68. Manual test: Sawyer confirmed it at land.
+
+Differs from intake: picking Organic or Planets in the mind map sidebar shows a one-line hint, not the Cosmos sliders. The tab swaps to Cosmos at once, and its sidebar has them.
+
+The cause, fix, decisions, surface map and fixtures are in *Implementation notes* below.
+
+## Implementation notes
 
 Code commit: `f266b68` on `batch/18-one-map-layouts`.
 

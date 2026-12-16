@@ -10,7 +10,7 @@ people:
 location:
 related:
   - "[[Mind Map - 60 fps on Perf 3k]]"
-status: In-Review
+status: Done
 batch: 18
 priority:
 progress:
@@ -18,8 +18,8 @@ date_created: 2026-12-15T21:07:00
 date_modified: 2026-12-15T21:07:00
 date_start_scheduled: 2026-12-15T21:07:00
 date_start_actual: 2026-12-15T21:07:00
-date_end_scheduled:
-date_end_actual:
+date_end_scheduled: 2026-12-16T03:01:11Z
+date_end_actual: 2026-12-16T03:01:11Z
 all_day: false
 repeat_frequency:
 repeat_interval:
@@ -66,3 +66,19 @@ Round 2 (2026-12-15): no longer blank, but the front and back drew over each oth
 Still open: the note's styles make it skip the T84 progressive open (see Cause); at ~1.5 s that isn't pressing.
 
 Not done: same-note embeds (`![[#Heading]]`) are still unresolved, as before.
+
+## What was implemented
+
+**Where it shipped:** [PR #56](https://github.com/SawyerRensel/Osmosis/pull/56) (batch 18) into `release/0.0.6`, from `batch/18-one-map-layouts`. Main commit c7aa53e. Manual test: embeds passed round 1; the flashcard drawing passed on the third build.
+
+The cause, fix and decisions are in *Cause*, *Change* and *Flashcard goes blank after an edit* above.
+
+| File | Change |
+|---|---|
+| `src/transclusion.ts` | Section and block embeds; cycles found by embed site |
+| `src/card-gen/explicit.ts` | `wholeClozeSides`: whole-fence cloze front and back |
+| `src/views/MindMapView.ts` | Separate resolver cache; processor-drawn blocks not cached; `osmosis-node-flashcard` class |
+| `styles.css` | Flashcards left out of the code-block grid cell |
+| `docs/mind-mapping/index.md` | Heading and block embeds documented |
+
+No vault fixture. Unit tests are in `src/transclusion.test.ts` and `src/card-gen/explicit.test.ts`.
